@@ -538,7 +538,7 @@ func CreateOrderByShopID(c *gin.Context) {
 	// any other fraud signal below, so the merchant can review and unhide it.
 	phoneKey := phoneOrderKey(parsedShopID, body.Client.PhoneNumber)
 	set, redisErr := initializers.RClient.SetNX(initializers.Ctx, phoneKey, 1, phoneOrderWindow).Result()
-	rateLimited := !isStaffOrder && ((redisErr == nil && !set) || c.GetBool(middleware.CtxIPRateLimited))
+	rateLimited := !isStaffOrder && (redisErr == nil && !set)
 
 	var order models.Order
 	clientUserAgent := c.Request.UserAgent()
@@ -659,6 +659,19 @@ func CreateOrderByShopID(c *gin.Context) {
 		offerByID, err := services.FetchPublishedOffersForShop(tx, parsedShopID, offerIDs)
 		if err != nil {
 			return err
+		}
+		// Landing-page overrides change the price the customer was shown, so
+		// charge the same. Shop-scoped query: a foreign/unknown LP id just
+		// yields no overrides (base offer price). Errors fall back to base too.
+		if lpID, perr := uuid.Parse(strings.TrimSpace(body.LandingPageID)); perr == nil && len(offerByID) > 0 {
+			var overrides []models.OfferPageOverride
+			// Savepoint: a failed query would otherwise abort the whole pg tx.
+			tx.SavePoint("lp_overrides")
+			if tx.Where("shop_id = ? AND landing_page_id = ?", parsedShopID, lpID).Find(&overrides).Error == nil {
+				services.ApplyLandingPageOverrides(offerByID, overrides)
+			} else {
+				tx.RollbackTo("lp_overrides")
+			}
 		}
 
 		// A quantity_upsell package chosen across multiple variants arrives as
@@ -1038,6 +1051,13 @@ func UpdateOrderByShopID(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid order status"})
 		return
 	}
+	if body.Client != nil {
+		body.Client.PhoneNumber = services.NormalizePhone(body.Client.PhoneNumber)
+		if !services.IsValidPhoneNumber(body.Client.PhoneNumber) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid phone number"})
+			return
+		}
+	}
 	if role, _ := c.Get("userShopRole"); role == "confirmation" && (body.OverrideTotalPrice != nil || body.IsShipped != nil) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "Not allowed for your role"})
 		return
@@ -1090,10 +1110,13 @@ func UpdateOrderByShopID(c *gin.Context) {
 
 			wilayaID, atoiErr := strconv.Atoi(stateCode)
 			if atoiErr != nil {
-				return fmt.Errorf("invalid or missing wilaya code: %q", stateCode)
+				return fmt.Errorf("%w: invalid or missing wilaya code: %q", errCheckoutConflict, stateCode)
 			}
 			var rate models.DeliveryRate
 			if err := tx.Where("shop_id = ? AND wilaya_id = ?", shopID, wilayaID).First(&rate).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return fmt.Errorf("%w: no delivery rate for wilaya %d", errCheckoutConflict, wilayaID)
+				}
 				return err
 			}
 			var shop models.Shop
@@ -1102,7 +1125,7 @@ func UpdateOrderByShopID(c *gin.Context) {
 			}
 			resolved, shipErr := services.ResolveShipping(rate, method, shop.FreeDeliveryEnabled)
 			if shipErr != nil {
-				return shipErr
+				return fmt.Errorf("%w: %v", errCheckoutConflict, shipErr)
 			}
 			shippingPrice = resolved
 		}
@@ -1156,7 +1179,7 @@ func UpdateOrderByShopID(c *gin.Context) {
 			for i, item := range body.Items {
 				combo, ok := comboByID[comboIDs[i]]
 				if !ok {
-					return fmt.Errorf("combination not found for this shop: %s", item.ProductVariantCombinationID)
+					return fmt.Errorf("%w: combination not found for this shop: %s", errCheckoutConflict, item.ProductVariantCombinationID)
 				}
 
 				packageQty := item.Quantity
@@ -1272,6 +1295,11 @@ func UpdateOrderByShopID(c *gin.Context) {
 				"success": false,
 				"message": "Order not found or does not belong to this shop",
 			})
+			return
+		}
+
+		if errors.Is(err, errCheckoutConflict) {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "Delivery selection or items are no longer available, please refresh and retry"})
 			return
 		}
 

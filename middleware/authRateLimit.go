@@ -40,6 +40,14 @@ func RateLimitByIP(bucket string, max int64, window time.Duration) gin.HandlerFu
 	}
 }
 
+// RateLimitByIPShop is RateLimitByIP scoped per shop: the bucket key carries :shopId,
+// so one shop's traffic (or a shared mobile IP) can't exhaust another shop's allowance.
+func RateLimitByIPShop(bucket string, max int64, window time.Duration) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		RateLimitByIP(bucket+":"+c.Param("shopId"), max, window)(c)
+	}
+}
+
 // TooManyFailedLogins reports whether an email has hit the failed-login cap
 // within window — checked inside Login (after body bind, before password
 // compare) since the email isn't known at route-middleware time.
@@ -105,6 +113,21 @@ func RecordOTPAttempt(bucket, email string, window time.Duration) {
 func ClearOTPAttempts(bucket, email string) {
 	key := fmt.Sprintf("ratelimit:otp:%s:email:%s", bucket, email)
 	initializers.RClient.Del(initializers.Ctx, key)
+}
+
+// AllowOTPReissue caps how many fresh OTPs (resend / forgot-password) one
+// email can request per day. Reissuing no longer resets the attempt counter,
+// so this just bounds email spam. Redis failure allows (fail open).
+func AllowOTPReissue(bucket, email string, max int64) bool {
+	key := fmt.Sprintf("ratelimit:otp-reissue:%s:email:%s", bucket, email)
+	count, err := initializers.RClient.Incr(initializers.Ctx, key).Result()
+	if err != nil {
+		return true
+	}
+	if count == 1 {
+		initializers.RClient.Expire(initializers.Ctx, key, 24*time.Hour)
+	}
+	return count <= max
 }
 
 // AllowShopAction is the per-shop fixed-window check behind RateLimitByShop,

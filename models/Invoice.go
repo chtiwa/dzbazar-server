@@ -21,6 +21,10 @@ type Invoice struct {
 
 	ProofScreenshotURL string `json:"proofScreenshotUrl"`
 
+	// ProratedExpiresAt snapshots the subscription expiry a prorated upgrade was
+	// priced against; nil for full-price invoices.
+	ProratedExpiresAt *time.Time `json:"-"`
+
 	DenialReason string `gorm:"not null;default:''" json:"denialReason"`
 
 	ReviewedBy *uuid.UUID `gorm:"type:uuid" json:"reviewedBy"`

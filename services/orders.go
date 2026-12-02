@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"math"
+	"time"
 	"regexp"
 
 	"github.com/chtiwa/dzbazar-server/models"
@@ -171,8 +172,9 @@ func FetchPublishedOffersForShop(tx *gorm.DB, shopID uuid.UUID, offerIDs []*stri
 	if len(ids) == 0 {
 		return byID, nil
 	}
+	now := time.Now()
 	var offers []models.Offer
-	if err := tx.Where("id IN ? AND shop_id = ? AND status = 'published' AND deleted_at IS NULL", ids, shopID).
+	if err := tx.Where("id IN ? AND shop_id = ? AND status = 'published' AND deleted_at IS NULL AND (start_at IS NULL OR start_at <= ?) AND (end_at IS NULL OR end_at >= ?)", ids, shopID, now, now).
 		Find(&offers).Error; err != nil {
 		return nil, err
 	}
@@ -180,6 +182,73 @@ func FetchPublishedOffersForShop(tx *gorm.DB, shopID uuid.UUID, offerIDs []*stri
 		byID[o.ID] = o
 	}
 	return byID, nil
+}
+
+// OfferAppliesToCombo reports whether a checkout line may take this offer's
+// price, mirroring what the storefront evaluate endpoint offers: quantity_upsell
+// tiers apply to the trigger product's variants; other offers apply to the
+// merchant-picked OfferVariantIDs, or (empty list) every variant of
+// OfferProductID. Anything else is a tampered/stale line -> base price.
+// ponytail: conditions (wilaya/utm/qty) are not re-checked; product binding
+// already bounds the loss, and checkout lacks the storefront request context.
+func OfferAppliesToCombo(offer models.Offer, combo models.ProductVariantCombination) bool {
+	if offer.OfferType != nil && *offer.OfferType == "quantity_upsell" {
+		return combo.ProductID == offer.TriggerProductID
+	}
+	if len(offer.OfferVariantIDs) > 0 {
+		for _, v := range offer.OfferVariantIDs {
+			if v == combo.ID {
+				return true
+			}
+		}
+		return false
+	}
+	return combo.ProductID == offer.OfferProductID
+}
+
+// ApplyOfferPageOverride merges non-nil override fields onto the base offer.
+// Shared by the evaluate endpoint (what the customer sees) and checkout (what
+// the customer pays) so the two cannot diverge.
+func ApplyOfferPageOverride(offer *models.Offer, ov models.OfferPageOverride) {
+	if ov.Headline != nil {
+		offer.Headline = *ov.Headline
+	}
+	if ov.Subheadline != nil {
+		offer.Subheadline = *ov.Subheadline
+	}
+	if ov.ButtonText != nil {
+		offer.ButtonText = *ov.ButtonText
+	}
+	if ov.OfferProductID != nil {
+		offer.OfferProductID = *ov.OfferProductID
+	}
+	if ov.DiscountType != nil {
+		offer.DiscountType = *ov.DiscountType
+	}
+	if ov.DiscountValue != nil {
+		offer.DiscountValue = *ov.DiscountValue
+	}
+	if ov.Placement != nil {
+		offer.Placement = *ov.Placement
+	}
+}
+
+// ApplyLandingPageOverrides rewrites offerByID in place with the overrides
+// for one landing page. A disabled override hides the offer on that LP, so it
+// is removed (line prices at base). Pure; no DB.
+func ApplyLandingPageOverrides(offerByID map[uuid.UUID]models.Offer, overrides []models.OfferPageOverride) {
+	for _, ov := range overrides {
+		offer, ok := offerByID[ov.OfferID]
+		if !ok {
+			continue
+		}
+		if !ov.Enabled {
+			delete(offerByID, ov.OfferID)
+			continue
+		}
+		ApplyOfferPageOverride(&offer, ov)
+		offerByID[ov.OfferID] = offer
+	}
 }
 
 // PackageForQuantity finds the tier matching an exact requested quantity.
@@ -238,7 +307,7 @@ func PricedOrderItem(combo models.ProductVariantCombination, itemQuantity uint, 
 		return fallback()
 	}
 	offer, ok := offerByID[id]
-	if !ok {
+	if !ok || !OfferAppliesToCombo(offer, combo) {
 		return fallback()
 	}
 	if offer.OfferType != nil && *offer.OfferType == "quantity_upsell" {

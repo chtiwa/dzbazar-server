@@ -176,7 +176,8 @@ func productCountQuery(shopID uuid.UUID) *gorm.DB {
 }
 
 func orderCountQuery(shopID uuid.UUID, sub models.ShopSubscription) *gorm.DB {
-	query := initializers.DB.Model(&models.Order{}).Where("shop_id = ? AND deleted_at IS NULL", shopID)
+	// Hidden (spam / rate-limited / flagged) orders never count toward the quota.
+	query := initializers.DB.Model(&models.Order{}).Where("shop_id = ? AND deleted_at IS NULL AND is_hidden = false", shopID)
 	if !sub.StartedAt.IsZero() {
 		query = query.Where("created_at >= ?", sub.StartedAt)
 	}
@@ -202,7 +203,35 @@ func CheckOrderLimit(shopID uuid.UUID) error {
 	if err != nil {
 		return err
 	}
-	return countCap(orderCountQuery(shopID, sub), sub.Plan.MaxOrders)
+	err = countCap(orderCountQuery(shopID, sub), sub.Plan.MaxOrders)
+	// An expired plan is the zero Plan (MaxOrders 0); give it grace instead of an instant lockout.
+	if errors.Is(err, ErrPlanLimitReached) && sub.Plan.ID == uuid.Nil && orderGraceActive(shopID) {
+		return nil
+	}
+	return err
+}
+
+// orderGracePeriod keeps checkout open for a shop whose plan just lapsed.
+const orderGracePeriod = 3 * 24 * time.Hour
+
+// graceActive: a lapsed shop still takes orders for orderGracePeriod, or for as
+// long as it has a pending invoice with payment proof awaiting approval.
+func graceActive(expiresAt *time.Time, now time.Time, pendingProof bool) bool {
+	if expiresAt == nil || expiresAt.After(now) {
+		return false // not lapsed; the normal cap result stands
+	}
+	return pendingProof || now.Before(expiresAt.Add(orderGracePeriod))
+}
+
+func orderGraceActive(shopID uuid.UUID) bool {
+	var sub models.ShopSubscription
+	if initializers.DB.Where("shop_id = ?", shopID).First(&sub).Error != nil {
+		return false
+	}
+	var n int64
+	initializers.DB.Model(&models.Invoice{}).
+		Where("shop_id = ? AND status = 'pending' AND proof_screenshot_url <> ''", shopID).Count(&n)
+	return graceActive(sub.ExpiresAt, time.Now(), n > 0)
 }
 
 func CheckLandingPageLimit(shopID uuid.UUID) error {

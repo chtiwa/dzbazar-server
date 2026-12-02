@@ -2,22 +2,22 @@ package middleware
 
 import (
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
 	"github.com/gin-gonic/gin"
 )
 
-// CtxIPRateLimited marks a request over the per-IP cap; the order controller stores it hidden instead of dropping it.
-const CtxIPRateLimited = "ipRateLimited"
-
 const (
 	ipOrderWindow = time.Hour
-	ipOrderMax    = 30
+	// Hard cap per IP+shop. High on purpose: shared CGNAT mobile IPs carry many real buyers,
+	// so this only stops scripts. Nothing below it hides or untracks an order.
+	ipOrderMax = 100
 )
 
-// OrderIPRateLimit flags (never drops) order requests from IPs that exceeded
-// ipOrderMax submissions per shop within the past hour.
+// OrderIPRateLimit rejects (429) order requests from an IP exceeding ipOrderMax
+// submissions per shop within the past hour. Redis failure fails open.
 func OrderIPRateLimit() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if IsStaffOrder(c) {
@@ -25,25 +25,23 @@ func OrderIPRateLimit() gin.HandlerFunc {
 			return
 		}
 
-		ip := c.ClientIP()
-		key := fmt.Sprintf("ratelimit:order:ip:%s:%s", c.Param("shopId"), ip)
+		key := fmt.Sprintf("ratelimit:order:ip:%s:%s", c.Param("shopId"), c.ClientIP())
 
 		count, err := initializers.RClient.Incr(initializers.Ctx, key).Result()
 		if err != nil {
-			// Redis failure is non-fatal — allow the request through.
 			c.Next()
 			return
 		}
-
 		if count == 1 {
-			// First request in this window: set the expiry.
 			initializers.RClient.Expire(initializers.Ctx, key, ipOrderWindow)
 		}
-
 		if count > ipOrderMax {
-			c.Set(CtxIPRateLimited, true)
+			c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{
+				"success": false,
+				"message": "Too many orders from this network, please try again later",
+			})
+			return
 		}
-
 		c.Next()
 	}
 }

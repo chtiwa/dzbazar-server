@@ -87,10 +87,7 @@ func CreateAbandonedLead(c *gin.Context) {
 	// Rate limit: 1 abandoned lead per phone+shop per hour; silent accept on breach
 	key := abandonedLeadKey(parsedShopID, body.PhoneNumber)
 	set, redisErr := initializers.RClient.SetNX(initializers.Ctx, key, 1, abandonedLeadWindow).Result()
-	if redisErr == nil && !set {
-		c.JSON(http.StatusOK, gin.H{"success": true, "message": "Lead recorded"})
-		return
-	}
+	repeat := redisErr == nil && !set
 
 	lead := models.AbandonedLead{
 		ShopID:           parsedShopID,
@@ -108,6 +105,20 @@ func CreateAbandonedLead(c *gin.Context) {
 		FBp:              body.FBp,
 		FBc:              body.FBc,
 		ConversionSource: body.ConversionSource,
+	}
+
+	if repeat {
+		// Refresh the recent lead with the latest form data instead of dropping it;
+		// no new notification/event. If it was deleted meanwhile, fall through and create.
+		res := initializers.DB.Model(&models.AbandonedLead{}).
+			Where("id = (?)", initializers.DB.Model(&models.AbandonedLead{}).Select("id").
+				Where("shop_id = ? AND phone_number = ? AND created_at > ?", parsedShopID, body.PhoneNumber, time.Now().Add(-abandonedLeadWindow)).
+				Order("created_at DESC").Limit(1)).
+			Updates(lead)
+		if res.Error == nil && res.RowsAffected > 0 {
+			c.JSON(http.StatusOK, gin.H{"success": true, "message": "Lead recorded"})
+			return
+		}
 	}
 
 	if err := initializers.DB.Create(&lead).Error; err != nil {

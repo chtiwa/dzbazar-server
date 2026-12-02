@@ -435,6 +435,32 @@ func UpdateUserByShop(c *gin.Context) {
 		body.Email = nil
 		body.Password = nil
 	}
+	if !isSelf {
+		// The name/phone live on the global User row; staff of one shop must
+		// not rewrite the identity of someone who also belongs to other shops.
+		var others int64
+		initializers.DB.Model(&models.ShopMember{}).Where("user_id = ? AND shop_id <> ?", userID, shopID).Count(&others)
+		if others > 0 {
+			body.FirstName, body.LastName, body.PhoneNumber = nil, nil, nil
+		}
+	}
+	if targetMembership.Role == "owner" && body.Role != nil && *body.Role != "owner" {
+		var owners int64
+		initializers.DB.Model(&models.ShopMember{}).Where("shop_id = ? AND role = ?", shopID, "owner").Count(&owners)
+		if owners <= 1 {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "A shop must keep at least one owner"})
+			return
+		}
+	}
+
+	if targetMembership.Role == "owner" && body.Active != nil && !*body.Active {
+		var activeOwners int64
+		initializers.DB.Model(&models.ShopMember{}).Where("shop_id = ? AND role = ? AND active = ?", shopID, "owner", true).Count(&activeOwners)
+		if activeOwners <= 1 {
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "A shop must keep at least one active owner"})
+			return
+		}
+	}
 
 	tx := initializers.DB.Begin()
 	if tx.Error != nil {

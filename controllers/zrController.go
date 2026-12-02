@@ -245,7 +245,8 @@ func shipOrderToZr(c *gin.Context, order *models.Order, integration *models.Deli
 
 	wilayaID, districtID, err := resolveZrTerritoryID(order.Client.StateCode, order.Client.State, cityName)
 	if err != nil {
-		return nil, "", &osenShipError{http.StatusBadRequest, fmt.Sprintf("Zone de livraison ZR Express non couverte: %s", err.Error())}
+		log.Printf("zr: territory resolve failed order=%s: %v", order.ID, err)
+		return nil, "", &osenShipError{http.StatusBadRequest, "Zone de livraison ZR Express non couverte"}
 	}
 
 	var hubID string
@@ -309,7 +310,7 @@ func shipOrderToZr(c *gin.Context, order *models.Order, integration *models.Deli
 	resp, err := httpClient.Do(createReq)
 	if err != nil {
 		log.Printf("zr: ship order %s request failed: %v", order.ID, err)
-		return nil, "", &osenShipError{http.StatusBadGateway, fmt.Sprintf("Impossible de joindre ZR Express: %s", err.Error())}
+		return nil, "", &osenShipError{http.StatusBadGateway, "Impossible de joindre ZR Express"}
 	}
 	defer resp.Body.Close()
 
@@ -616,7 +617,7 @@ func GetZrOrders(c *gin.Context) {
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		log.Printf("zr: GetZrOrders request failed: %v", err)
-		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": fmt.Sprintf("Impossible de joindre ZR Express: %s", err.Error())})
+		c.JSON(http.StatusBadGateway, gin.H{"success": false, "message": "Impossible de joindre ZR Express"})
 		return
 	}
 	defer resp.Body.Close()

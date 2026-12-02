@@ -37,7 +37,8 @@ func WebSocketHandler(c *gin.Context) {
 		return
 	}
 
-	if _, hasAccess := middleware.GetShopMembership(user.ID, shopID); !hasAccess {
+	member, hasAccess := middleware.GetShopMembership(user.ID, shopID)
+	if !hasAccess {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You do not have permission to access this store workspace"})
 		return
 	}
@@ -53,7 +54,7 @@ func WebSocketHandler(c *gin.Context) {
 	conn.SetPongHandler(func(string) error {
 		return conn.SetReadDeadline(time.Now().Add(readWait))
 	})
-	RegisterClient(conn, shopID)
+	RegisterClient(conn, shopID, user.ID.String(), member.ID.String(), member.Role)
 
 	// Dashboards are receive-only; this loop exists solely to detect
 	// disconnects (a client-sent payload would otherwise be discarded by

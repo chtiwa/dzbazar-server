@@ -181,6 +181,11 @@ func CreateOffer(c *gin.Context) {
 		return
 	}
 
+	if !combosOwnedByShop(shopID, variantIDs) {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "offerVariantIds not found in this shop"})
+		return
+	}
+
 	offer := models.Offer{
 		ShopID:            shopID,
 		InternalName:      *body.InternalName,
@@ -336,6 +341,10 @@ func UpdateOffer(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid offerVariantIds"})
 			return
 		}
+		if !combosOwnedByShop(shopID, ids) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "offerVariantIds not found in this shop"})
+			return
+		}
 		offer.OfferVariantIDs = ids
 	}
 
@@ -457,6 +466,13 @@ func UpsertOfferOverride(c *gin.Context) {
 		return
 	}
 
+	var lpCount int64
+	initializers.DB.Model(&models.LandingPage{}).Where("id = ? AND shop_id = ?", lpID, shopID).Count(&lpCount)
+	if lpCount == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "landingPageId not found in this shop"})
+		return
+	}
+
 	var body overrideBody
 	if err := c.ShouldBindJSON(&body); err != nil {
 		RespondError(c, http.StatusBadRequest, "Invalid request body", err)
@@ -488,6 +504,10 @@ func UpsertOfferOverride(c *gin.Context) {
 		pid, err := uuid.Parse(*body.OfferProductID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid offerProductId"})
+			return
+		}
+		if owned, err := productsOwnedByShop(shopID, []uuid.UUID{pid}); err != nil || len(owned) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "offerProductId not found in this shop"})
 			return
 		}
 		override.OfferProductID = &pid
@@ -600,6 +620,24 @@ func EvaluateOffersPublic(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": results})
 }
 
+// combosOwnedByShop reports whether every id is a combination of one of shopID's products.
+func combosOwnedByShop(shopID uuid.UUID, ids []uuid.UUID) bool {
+	if len(ids) == 0 {
+		return true
+	}
+	seen := map[uuid.UUID]struct{}{}
+	for _, id := range ids {
+		seen[id] = struct{}{}
+	}
+	var n int64
+	if err := initializers.DB.Model(&models.ProductVariantCombination{}).
+		Where("id IN ? AND product_id IN (SELECT id FROM products WHERE shop_id = ?)", ids, shopID).
+		Count(&n).Error; err != nil {
+		return false
+	}
+	return int(n) == len(seen)
+}
+
 // resolveOffers is the pure evaluation pipeline — testable without HTTP context.
 func resolveOffers(shopID, productID uuid.UUID, req EvaluateOffersRequest) ([]OfferResult, error) {
 	now := time.Now()
@@ -667,7 +705,7 @@ func resolveOffers(shopID, productID uuid.UUID, req EvaluateOffersRequest) ([]Of
 	comboMap := map[uuid.UUID]models.ProductVariantCombination{}
 	if len(allVariantIDs) > 0 {
 		var combos []models.ProductVariantCombination
-		initializers.DB.Select("id, quantity, price, combination_string, product_id").Preload("Product", func(db *gorm.DB) *gorm.DB { return db.Select("id, track_stock") }).Where("id IN ? AND retired = ?", allVariantIDs, false).Find(&combos)
+		initializers.DB.Select("id, quantity, price, combination_string, product_id").Preload("Product", func(db *gorm.DB) *gorm.DB { return db.Select("id, track_stock") }).Where("id IN ? AND retired = ? AND product_id IN (SELECT id FROM products WHERE shop_id = ?)", allVariantIDs, false, shopID).Find(&combos)
 		for _, c := range combos {
 			comboMap[c.ID] = c
 		}
@@ -910,27 +948,7 @@ func findAnchorVariant(selectedVariants []string, triggerProductID uuid.UUID) *u
 
 // applyOverrideToOffer merges non-nil override fields onto the base offer (in-place).
 func applyOverrideToOffer(offer *models.Offer, ov models.OfferPageOverride) {
-	if ov.Headline != nil {
-		offer.Headline = *ov.Headline
-	}
-	if ov.Subheadline != nil {
-		offer.Subheadline = *ov.Subheadline
-	}
-	if ov.ButtonText != nil {
-		offer.ButtonText = *ov.ButtonText
-	}
-	if ov.OfferProductID != nil {
-		offer.OfferProductID = *ov.OfferProductID
-	}
-	if ov.DiscountType != nil {
-		offer.DiscountType = *ov.DiscountType
-	}
-	if ov.DiscountValue != nil {
-		offer.DiscountValue = *ov.DiscountValue
-	}
-	if ov.Placement != nil {
-		offer.Placement = *ov.Placement
-	}
+	services.ApplyOfferPageOverride(offer, ov)
 }
 
 // applyOfferBodyFields copies optional body fields onto an existing offer struct.

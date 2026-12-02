@@ -357,6 +357,11 @@ func ResendOTP(c *gin.Context) {
 		return
 	}
 
+	if !middleware.AllowOTPReissue("verify", user.Email, 10) {
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": genericResponse})
+		return
+	}
+
 	otp := utils.GenerateOTP()
 	expiresAt := time.Now().Add(15 * time.Minute)
 	user.EmailOTP = otp
@@ -366,8 +371,6 @@ func ResendOTP(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"success": true, "message": genericResponse})
 		return
 	}
-
-	middleware.ClearOTPAttempts("verify", user.Email)
 
 	_ = utils.SendOTPEmail(user.Email, otp)
 
@@ -463,6 +466,11 @@ func ForgotPassword(c *gin.Context) {
 		return
 	}
 
+	if !middleware.AllowOTPReissue("reset", user.Email, 10) {
+		c.JSON(http.StatusOK, gin.H{"success": true, "message": "Si un compte existe avec cet email, un code a été envoyé."})
+		return
+	}
+
 	otp := utils.GenerateOTP()
 	expiresAt := time.Now().Add(15 * time.Minute)
 	user.EmailOTP = otp
@@ -472,9 +480,6 @@ func ForgotPassword(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Erreur lors de la génération du code"})
 		return
 	}
-
-	// A fresh OTP resets the attempt budget from the previous code.
-	middleware.ClearOTPAttempts("reset", user.Email)
 
 	if err := utils.SendPasswordResetEmail(user.Email, otp); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Impossible d'envoyer l'email"})

@@ -154,6 +154,9 @@ func CreateInvoice(c *gin.Context) {
 	billedAmount += billedAmount * transferFeeRate
 
 	invoice := models.Invoice{ShopID: shopID, PlanID: planID, Amount: billedAmount, PaymentMethod: "redot", Status: "pending"}
+	if hasActiveSub && sub.ExpiresAt != nil && plan.ID != sub.PlanID && sub.Plan.Price > 0 {
+		invoice.ProratedExpiresAt = sub.ExpiresAt // mirrors renewedExpiry's prorated branch
+	}
 	if err := initializers.DB.Create(&invoice).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Failed to create invoice", err)
 		return

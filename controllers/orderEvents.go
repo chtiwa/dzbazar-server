@@ -231,11 +231,16 @@ func processOrderEvent(orderID uuid.UUID, isStaffOrder bool) {
 	}
 	services.CreateNotificationsForShop(fullOrder.ShopID, "order_created", fullOrder.ID, notificationPayload)
 
+	assignee := ""
+	if fullOrder.AssignedMemberID != nil {
+		assignee = fullOrder.AssignedMemberID.String()
+	}
 	select {
 	case realtime.Broadcast <- realtime.Message{
-		Event:  "order_created",
-		ShopID: fullOrder.ShopID.String(),
-		Data:   notificationPayload,
+		Event:            "order_created",
+		ShopID:           fullOrder.ShopID.String(),
+		Data:             notificationPayload,
+		AssigneeMemberID: assignee,
 	}:
 	case <-time.After(5 * time.Second):
 		fmt.Println("ws broadcast dropped: hub backpressure")

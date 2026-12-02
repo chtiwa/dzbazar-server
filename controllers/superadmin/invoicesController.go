@@ -126,6 +126,11 @@ func ApproveInvoice(c *gin.Context) {
 	}
 
 	now := time.Now()
+	if invoice.ProratedExpiresAt != nil && !invoice.ProratedExpiresAt.After(now) {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "code": "PRORATED_INVOICE_STALE",
+			"message": "This prorated upgrade was priced before the shop's plan expired. Reject it and ask the merchant to create a new invoice at full price."})
+		return
+	}
 	alreadyReviewed := false
 
 	err = initializers.DB.Transaction(func(tx *gorm.DB) error {

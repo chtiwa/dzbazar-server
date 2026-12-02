@@ -153,3 +153,71 @@ func TestPackageForQuantity(t *testing.T) {
 		t.Error("PackageForQuantity(5) should not match — no tier configured for that quantity")
 	}
 }
+
+func withID(id, prod uuid.UUID) models.ProductVariantCombination {
+	c := models.ProductVariantCombination{ProductID: prod}
+	c.ID = id
+	return c
+}
+
+func TestOfferAppliesToCombo(t *testing.T) {
+	offerProd, otherProd, trigger := uuid.New(), uuid.New(), uuid.New()
+	comboID := uuid.New()
+	qu := "quantity_upsell"
+
+	cases := []struct {
+		name  string
+		offer models.Offer
+		combo models.ProductVariantCombination
+		want  bool
+	}{
+		{"offer product variant", models.Offer{OfferProductID: offerProd}, models.ProductVariantCombination{ProductID: offerProd}, true},
+		{"foreign product line", models.Offer{OfferProductID: offerProd}, models.ProductVariantCombination{ProductID: otherProd}, false},
+		{"listed variant", models.Offer{OfferProductID: offerProd, OfferVariantIDs: []uuid.UUID{comboID}}, withID(comboID, offerProd), true},
+		{"unlisted variant", models.Offer{OfferProductID: offerProd, OfferVariantIDs: []uuid.UUID{uuid.New()}}, withID(comboID, offerProd), false},
+		{"quantity_upsell on trigger", models.Offer{OfferType: &qu, TriggerProductID: trigger}, models.ProductVariantCombination{ProductID: trigger}, true},
+		{"quantity_upsell on other", models.Offer{OfferType: &qu, TriggerProductID: trigger}, models.ProductVariantCombination{ProductID: otherProd}, false},
+	}
+	for _, tc := range cases {
+		if got := OfferAppliesToCombo(tc.offer, tc.combo); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestPricedOrderItemIgnoresOfferOnForeignLine(t *testing.T) {
+	offerID := uuid.New()
+	idStr := offerID.String()
+	offers := map[uuid.UUID]models.Offer{
+		offerID: {OfferProductID: uuid.New(), DiscountType: "override_price", DiscountValue: 1},
+	}
+	combo := models.ProductVariantCombination{ProductID: uuid.New(), Price: 2900}
+	unit, total := PricedOrderItem(combo, 2, 2, &idStr, offers)
+	if unit != 2900 || total != 5800 {
+		t.Errorf("got (%v, %v), want base price (2900, 5800)", unit, total)
+	}
+}
+
+func TestApplyLandingPageOverrides(t *testing.T) {
+	id1, id2 := uuid.New(), uuid.New()
+	offers := map[uuid.UUID]models.Offer{
+		id1: {DiscountType: "percent", DiscountValue: 10},
+		id2: {DiscountType: "percent", DiscountValue: 10},
+	}
+	dt, dv := "fixed", 500.0
+	ApplyLandingPageOverrides(offers, []models.OfferPageOverride{
+		{OfferID: id1, Enabled: true, DiscountType: &dt, DiscountValue: &dv},
+		{OfferID: id2, Enabled: false},
+	})
+	if o := offers[id1]; o.DiscountType != "fixed" || o.DiscountValue != 500 {
+		t.Errorf("override not applied: %+v", o)
+	}
+	if _, ok := offers[id2]; ok {
+		t.Error("disabled override must drop the offer (base price)")
+	}
+	combo := models.ProductVariantCombination{Price: 2900}
+	idStr := id1.String()
+	if unit, _ := PricedOrderItem(combo, 1, 1, &idStr, offers); unit != 2400 {
+		t.Errorf("unit = %v, want 2400 (override discount charged)", unit)
+	}
+}

@@ -17,6 +17,6 @@ func CouponsRoutes(router *gin.Engine) {
 		adminCoupons.DELETE("/:id", middleware.RequireAuthentication, middleware.RequireShopAccess(), middleware.RequireShopPermission("coupons.delete"), controllers.DeleteCoupon)
 	}
 
-	router.POST("/v1/shops/:shopId/coupons/validate", middleware.RateLimitByIP("coupon-validate", 20, time.Minute), controllers.ValidateCouponPublic)
+	router.POST("/v1/shops/:shopId/coupons/validate", middleware.RateLimitByIPShop("coupon-validate", 20, time.Minute), controllers.ValidateCouponPublic)
 	router.GET("/v1/shops/:shopId/coupons/available", middleware.RateLimitByIP("coupon-available", 60, time.Minute), controllers.CouponAvailableForProduct)
 }

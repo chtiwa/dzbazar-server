@@ -7,15 +7,42 @@ import (
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
+	"github.com/chtiwa/dzbazar-server/middleware"
+	"github.com/chtiwa/dzbazar-server/models"
+	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
 
 const wsBroadcastChannel = "ws:broadcast"
 
+func membershipLookup(userID, shopID string) (models.ShopMember, bool) {
+	uid, err := uuid.Parse(userID)
+	if err != nil {
+		return models.ShopMember{}, false
+	}
+	return middleware.GetShopMembership(uid, shopID)
+}
+
 type Message struct {
 	Event  string      `json:"event"`
 	ShopID string      `json:"shopId"`
 	Data   interface{} `json:"data"`
+	// AssigneeMemberID: set on order_created so confirmation-role staff only
+	// receive orders assigned to them (same scope as the orders list).
+	AssigneeMemberID string `json:"assigneeMemberId,omitempty"`
+}
+
+// confirmationCanSee mirrors the admin scope for the confirmation role:
+// orders assigned to them only, and no abandoned leads (owner/moderator-only
+// endpoint). Other events (status sync) carry no PII and pass through.
+func confirmationCanSee(msg Message, memberID string) bool {
+	switch msg.Event {
+	case "order_created":
+		return msg.AssigneeMemberID != "" && msg.AssigneeMemberID == memberID
+	case "abandoned_lead_created":
+		return false
+	}
+	return true
 }
 
 var (
@@ -37,12 +64,15 @@ const (
 // writes to conn. send is closed only by unregisterLocked, and only sent to
 // under clientMu while still in the map, so no send-on-closed race.
 type client struct {
-	shopID string
-	send   chan Message
+	shopID   string
+	userID   string
+	memberID string
+	role     string // guarded by clientMu
+	send     chan Message
 }
 
-func RegisterClient(conn *websocket.Conn, shopID string) {
-	c := &client{shopID: shopID, send: make(chan Message, sendBuffer)}
+func RegisterClient(conn *websocket.Conn, shopID, userID, memberID, role string) {
+	c := &client{shopID: shopID, userID: userID, memberID: memberID, role: role, send: make(chan Message, sendBuffer)}
 	clientMu.Lock()
 	clients[conn] = c
 	clientMu.Unlock()
@@ -79,6 +109,15 @@ func (c *client) writePump(conn *websocket.Conn) {
 				return
 			}
 		case <-ticker.C:
+			// Re-check membership each ping: removed staff stop receiving,
+			// role changes (e.g. confirmation -> moderator) take effect.
+			if m, ok := membershipLookup(c.userID, c.shopID); !ok {
+				return
+			} else {
+				clientMu.Lock()
+				c.role, c.memberID = m.Role, m.ID.String()
+				clientMu.Unlock()
+			}
 			conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
@@ -127,6 +166,9 @@ func StartSubscriber() {
 		clientMu.Lock()
 		for conn, c := range clients {
 			if c.shopID != msg.ShopID {
+				continue
+			}
+			if c.role == "confirmation" && !confirmationCanSee(msg, c.memberID) {
 				continue
 			}
 			select {

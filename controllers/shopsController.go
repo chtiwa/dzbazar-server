@@ -149,6 +149,21 @@ func GetMyShops(c *gin.Context) {
 	})
 }
 
+// reservedSlugs: top-level paths used by client/admin routes and infra files;
+// a shop slug equal to one would shadow or be shadowed by them.
+var reservedSlugs = map[string]bool{
+	"api": true, "admin": true, "super-admin": true, "superadmin": true, "login": true, "logout": true,
+	"register": true, "signup": true, "terms": true, "privacy": true, "shop-selection": true,
+	"notifications": true, "dashboard": true, "orders": true, "users": true, "delivery-rates": true,
+	"bureaux": true, "plans": true, "invoices": true, "settings": true, "pixels": true, "sheets": true,
+	"clients": true, "products": true, "stock": true, "landing-pages": true, "ai-image": true,
+	"experiments": true, "confirmatrices": true, "coupons": true, "offers": true, "thank-you": true,
+	"favorites": true, "assets": true, "static": true, "favicon": true, "robots": true, "sitemap": true,
+	"www": true, "app": true, "health": true, "ws": true,
+}
+
+const reservedSlugMessage = "This storefront URL slug is reserved, please choose another"
+
 func IndexShopBySlug(c *gin.Context) {
 	slug := strings.ToLower(strings.TrimSpace(c.Param("slug")))
 	if slug == "" {
@@ -271,6 +286,10 @@ func CreateShop(c *gin.Context) {
 			"success": false,
 			"message": "The slug must be at least 3 alphanumeric characters long after normalization",
 		})
+		return
+	}
+	if reservedSlugs[processedSlug] {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": reservedSlugMessage})
 		return
 	}
 
@@ -626,6 +645,10 @@ func UpdateShop(c *gin.Context) {
 		}
 
 		if processedSlug != shop.Slug {
+			if reservedSlugs[processedSlug] {
+				c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": reservedSlugMessage})
+				return
+			}
 			var count int64
 			err := initializers.DB.Model(&models.Shop{}).
 				Where("slug = ? AND id != ?", processedSlug, shop.ID).
@@ -734,6 +757,12 @@ func UpdateShop(c *gin.Context) {
 
 	if input.FreeDeliveryEnabled != nil {
 		invalidateDeliveryRatesCache(shopID)
+	}
+	// Public product pages are cached under products:slug:<slug>:..., tracked
+	// in the shop's index set; drop them so the old slug can't serve stale
+	// data (or another shop's, once the slug is re-claimed).
+	if _, slugChanged := updateData["slug"]; slugChanged {
+		InvalidateProductCaches(uuid.Nil, shop.ID)
 	}
 
 	var updatedShop models.Shop
