@@ -18,6 +18,7 @@ type CreatePixelInput struct {
 	Title       string `json:"title" binding:"required"`
 	PixelID     string `json:"pixelId" binding:"required"`
 	AccessToken string `json:"accessToken"`
+	CapiSendOn  string `json:"capiSendOn"`
 }
 
 type UpdatePixelInput struct {
@@ -26,7 +27,11 @@ type UpdatePixelInput struct {
 	IsActive    *bool   `json:"isActive"`
 	AccessToken *string `json:"accessToken"`
 	ClearToken  *bool   `json:"clearToken"`
+	CapiSendOn  *string `json:"capiSendOn"`
 }
+
+// validCapiSendOn: which orders feed Meta CAPI Purchase (see orderEvents.go).
+var validCapiSendOn = map[string]bool{"all": true, "confirmed": true, "delivered": true}
 
 // pixelResponse is the AccessToken-free projection of models.Pixel returned
 // by every handler in this file — same reasoning as IndexActivePixelByShop's
@@ -40,6 +45,7 @@ type pixelResponse struct {
 	PixelID        string    `json:"pixelId"`
 	HasAccessToken bool      `json:"hasAccessToken"`
 	IsActive       bool      `json:"isActive"`
+	CapiSendOn     string    `json:"capiSendOn"`
 }
 
 func toPixelResponse(p models.Pixel) pixelResponse {
@@ -51,6 +57,7 @@ func toPixelResponse(p models.Pixel) pixelResponse {
 		PixelID:        p.PixelID,
 		HasAccessToken: p.HasAccessToken,
 		IsActive:       p.IsActive,
+		CapiSendOn:     p.CapiSendOn,
 	}
 }
 
@@ -230,6 +237,15 @@ func CreatePixel(c *gin.Context) {
 		return
 	}
 
+	capiSendOn := strings.TrimSpace(body.CapiSendOn)
+	if capiSendOn == "" {
+		capiSendOn = "all"
+	}
+	if !validCapiSendOn[capiSendOn] {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid capiSendOn"})
+		return
+	}
+
 	// New pixels always start inactive — admin activates explicitly via the
 	// Activate action, which is the only path that flips is_active to true.
 	pixel := models.Pixel{
@@ -240,6 +256,7 @@ func CreatePixel(c *gin.Context) {
 		HasAccessToken: accessToken != "",
 		AccessToken:    encryptedAccessToken,
 		IsActive:       false,
+		CapiSendOn:     capiSendOn,
 	}
 
 	if err := initializers.DB.Create(&pixel).Error; err != nil {
@@ -323,6 +340,16 @@ func UpdatePixel(c *gin.Context) {
 		}
 		updateData["access_token"] = encryptedToken
 		updateData["has_access_token"] = cleanToken != ""
+	}
+
+	if input.CapiSendOn != nil {
+		mode := strings.TrimSpace(*input.CapiSendOn)
+		if !validCapiSendOn[mode] {
+			tx.Rollback()
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid capiSendOn"})
+			return
+		}
+		updateData["capi_send_on"] = mode
 	}
 
 	if input.ClearToken != nil && *input.ClearToken {

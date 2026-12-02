@@ -80,6 +80,7 @@ func runOrderEvent(evt orderEventPayload) {
 		sendLeadToSheetIfEligible(evt.OrderID)
 	case "status":
 		syncSheetStatusIfEligible(evt.OrderID)
+		sendMetaOnStatusChange(evt.OrderID)
 	default:
 		processOrderEvent(evt.OrderID, evt.IsStaffOrder)
 	}
@@ -271,6 +272,10 @@ func processOrderEvent(orderID uuid.UUID, isStaffOrder bool) {
 // retryPendingMetaPurchases (the reconciliation sweep) so both paths use the
 // exact same eligibility check and idempotency bookkeeping.
 func sendMetaPurchaseIfEligible(order *models.Order) {
+	// Already sent (status events re-enter here): never double-send.
+	if order.MetaPurchaseSentAt != nil {
+		return
+	}
 	// Ads only: organic and TikTok-sourced orders must not feed Meta's optimizer.
 	if order.ConversionSource != "facebook" && order.FBclid == "" && order.FBc == "" {
 		return
@@ -286,10 +291,22 @@ func sendMetaPurchaseIfEligible(order *models.Order) {
 		return
 	}
 
+	// Shop chose to feed Meta only confirmed/delivered orders: wait for that status.
+	if !metaModeAllows(px.CapiSendOn, order.Status) {
+		return
+	}
+
 	accessToken, decErr := services.DecryptField(px.AccessToken)
 	if decErr != nil {
 		log.Printf("meta capi: skip order=%s shop=%s: failed to decrypt pixel access token: %v", order.ID, order.ShopID, decErr)
 		return
+	}
+
+	// Deferred sends (confirmed/delivered) would otherwise carry a creation
+	// time that may be >7 days old, which Meta rejects — stamp "now" instead.
+	eventTime := order.CreatedAt
+	if px.CapiSendOn == "confirmed" || px.CapiSendOn == "delivered" {
+		eventTime = time.Now()
 	}
 
 	testCode := ""
@@ -316,7 +333,7 @@ func sendMetaPurchaseIfEligible(order *models.Order) {
 		"DZD",
 		fbc,
 		order.FBp,
-		order.CreatedAt,
+		eventTime,
 		order.ClientUserAgent,
 		order.ClientIP,
 		testCode,
@@ -334,6 +351,40 @@ func sendMetaPurchaseIfEligible(order *models.Order) {
 		Update("meta_purchase_sent_at", time.Now()).Error; updErr != nil {
 		log.Printf("meta capi: sent but failed to stamp meta_purchase_sent_at order=%s shop=%s: %v", order.ID, order.ShopID, updErr)
 	}
+}
+
+// Statuses that count as "confirmed or later" for the pixel's "confirmed" mode.
+// "Expedié" (sic) is the real stored spelling — see validOrderStatuses.
+var metaConfirmedStatuses = []string{"Confirmé", "Expedié", "Livré"}
+
+// metaModeAllows reports whether an order in this status may be sent under the
+// pixel's capi_send_on mode. Unknown/empty mode behaves like "all".
+func metaModeAllows(mode, status string) bool {
+	switch mode {
+	case "delivered":
+		return status == "Livré"
+	case "confirmed":
+		for _, s := range metaConfirmedStatuses {
+			if s == status {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// sendMetaOnStatusChange fires the deferred Meta Purchase right after a manual
+// status edit; carrier-sync transitions are caught by the retry sweep instead.
+func sendMetaOnStatusChange(orderID uuid.UUID) {
+	var order models.Order
+	if err := initializers.DB.Preload("Client").First(&order, "id = ?", orderID).Error; err != nil {
+		return
+	}
+	if order.IsHidden || order.Status == "Abandonné" {
+		return
+	}
+	sendMetaPurchaseIfEligible(&order)
 }
 
 // ponytail: TikTok CAPI (utils.SendTikTokPurchase) intentionally not wired in
@@ -537,9 +588,12 @@ func retryPendingMetaPurchases() {
 	var orders []models.Order
 	cutoff := time.Now().Add(-metaPurchaseRetryAge)
 
-	eligibleShops := initializers.DB.Model(&models.Pixel{}).
-		Select("shop_id").
-		Where("platform = ? AND is_active = ? AND has_access_token = ? AND access_token <> ?", "facebook", true, true, "")
+	// Shops by pixel mode: "all" retries any order, the others only orders
+	// already in a qualifying status (so waiting orders aren't re-scanned).
+	shopsIn := func(mode string) *gorm.DB {
+		return initializers.DB.Model(&models.Pixel{}).Select("shop_id").
+			Where("platform = ? AND is_active = ? AND has_access_token = ? AND access_token <> ? AND capi_send_on = ?", "facebook", true, true, "", mode)
+	}
 
 	err := initializers.DB.
 		Preload("Client").
@@ -548,7 +602,8 @@ func retryPendingMetaPurchases() {
 		Where("is_hidden = ?", false).
 		Where("status <> ?", "Abandonné").
 		Where("created_at < ?", cutoff).
-		Where("shop_id IN (?)", eligibleShops).
+		Where("shop_id IN (?) OR (shop_id IN (?) AND status IN ?) OR (shop_id IN (?) AND status = ?)",
+			shopsIn("all"), shopsIn("confirmed"), metaConfirmedStatuses, shopsIn("delivered"), "Livré").
 		Where("conversion_source = ? OR COALESCE(f_bclid,'') <> '' OR COALESCE(f_bc,'') <> ''", "facebook").
 		Find(&orders).Error
 

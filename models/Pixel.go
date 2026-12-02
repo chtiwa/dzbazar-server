@@ -14,5 +14,8 @@ type Pixel struct {
 	HasAccessToken bool   `gorm:"default:false" json:"hasAccessToken"`
 	AccessToken    string `json:"-"`
 
+	// Meta CAPI Purchase trigger: "all" (at creation), "confirmed", "delivered".
+	CapiSendOn string `gorm:"not null;default:all" json:"capiSendOn"`
+
 	IsActive bool `json:"isActive"`
 }
