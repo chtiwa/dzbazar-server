@@ -29,7 +29,8 @@ func Migrate() {
 
 	baselineExistingDB(db)
 
-	if err := goose.Up(db, "migrations"); err != nil {
+	// ponytail: allow-missing so a migration numbered below an already-applied one (parallel branches) still runs.
+	if err := goose.Up(db, "migrations", goose.WithAllowMissing()); err != nil {
 		log.Fatalf("Migrate: goose up failed: %v", err)
 	}
 	log.Println("🚀 Database migrations up to date")
