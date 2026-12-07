@@ -156,16 +156,17 @@ func ApproveInvoice(c *gin.Context) {
 		}
 
 		if existing.Error == gorm.ErrRecordNotFound {
-			expires := now.AddDate(0, 0, 30)
-			sub = models.ShopSubscription{ShopID: invoice.ShopID, PlanID: invoice.PlanID, StartedAt: now, ExpiresAt: &expires}
+			expires := now.AddDate(0, 0, models.PeriodDays(invoice.Period))
+			sub = models.ShopSubscription{ShopID: invoice.ShopID, PlanID: invoice.PlanID, StartedAt: now, ExpiresAt: &expires, Period: invoice.Period}
 			return tx.Create(&sub).Error
 		}
 
-		expires := renewedExpiry(sub.PlanID, invoice.PlanID, sub.Plan.Price, sub.ExpiresAt, now)
+		expires := renewedExpiry(sub.PlanID, invoice.PlanID, sub.Plan.Price, sub.ExpiresAt, now, models.PeriodDays(invoice.Period))
 		return tx.Model(&models.ShopSubscription{}).Where("id = ?", sub.ID).Updates(map[string]any{
 			"plan_id":                 invoice.PlanID,
 			"started_at":              now,
 			"expires_at":              expires,
+			"period":                  invoice.Period, // prorated invoices carry the sub's own period
 			"expiry_reminder_sent_at": nil,
 		}).Error
 	})
@@ -193,7 +194,7 @@ func ApproveInvoice(c *gin.Context) {
 // ExpiresAt untouched — mirrors billedPlanAmount's prorated branch. A free
 // (Trial) or expired current plan was billed full price, so it gets a fresh
 // now+30d. currentExpiresAt == nil is treated as "not later than now".
-func renewedExpiry(currentPlanID, targetPlanID uuid.UUID, currentPlanPrice float64, currentExpiresAt *time.Time, now time.Time) time.Time {
+func renewedExpiry(currentPlanID, targetPlanID uuid.UUID, currentPlanPrice float64, currentExpiresAt *time.Time, now time.Time, days int) time.Time {
 	if targetPlanID != currentPlanID && currentPlanPrice > 0 && currentExpiresAt != nil && currentExpiresAt.After(now) {
 		return *currentExpiresAt
 	}
@@ -202,7 +203,7 @@ func renewedExpiry(currentPlanID, targetPlanID uuid.UUID, currentPlanPrice float
 	if targetPlanID == currentPlanID && currentExpiresAt != nil && currentExpiresAt.After(now) {
 		base = *currentExpiresAt
 	}
-	return base.AddDate(0, 0, 30)
+	return base.AddDate(0, 0, days)
 }
 
 // RejectInvoice (denied) leaves the shop's current subscription untouched.

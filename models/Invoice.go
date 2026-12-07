@@ -15,6 +15,8 @@ type Invoice struct {
 	PlanID uuid.UUID `gorm:"type:uuid;not null" json:"planId"`
 	Plan   Plan      `gorm:"foreignKey:PlanID;references:ID" json:"plan"`
 
+	Period string `gorm:"not null;default:monthly" json:"period"` // monthly | yearly
+
 	Amount        float64 `gorm:"not null" json:"amount"`
 	PaymentMethod string  `gorm:"not null;default:redot" json:"paymentMethod"`
 	Status        string  `gorm:"not null;default:pending" json:"status"`

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"math"
 	"time"
 
 	"github.com/google/uuid"
@@ -44,6 +45,29 @@ type Plan struct {
 	HasClientTracking bool `gorm:"default:false" json:"hasClientTracking"`
 }
 
+const (
+	PeriodMonthly = "monthly"
+	PeriodYearly  = "yearly"
+	// YearlyDiscount is taken off 12x the monthly price for a yearly cycle.
+	YearlyDiscount = 0.2
+)
+
+// PeriodDays is the cycle length a subscription runs per paid period.
+func PeriodDays(period string) int {
+	if period == PeriodYearly {
+		return 365
+	}
+	return 30
+}
+
+// PeriodPrice is what one full cycle of a plan costs, before the transfer fee.
+func PeriodPrice(monthly float64, period string) float64 {
+	if period == PeriodYearly {
+		return math.Round(monthly*12*(1-YearlyDiscount)*100) / 100
+	}
+	return monthly
+}
+
 type ShopSubscription struct {
 	BaseModel
 	ShopID    uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex" json:"shopId"`
@@ -51,6 +75,7 @@ type ShopSubscription struct {
 	Plan      Plan       `gorm:"foreignKey:PlanID;references:ID" json:"plan"`
 	StartedAt time.Time  `gorm:"not null" json:"startedAt"`
 	ExpiresAt *time.Time `json:"expiresAt"` // null = no expiry
+	Period    string     `gorm:"not null;default:monthly" json:"period"` // billing cycle of the current paid term
 
 	ExpiryReminderSentAt *time.Time `json:"expiryReminderSentAt"` // set when the 3-day-before email is sent; reset to nil whenever ExpiresAt changes
 }

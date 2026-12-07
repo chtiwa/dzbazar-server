@@ -129,6 +129,7 @@ func ApprovePlanSwitchRequest(c *gin.Context) {
 			"plan_id":                 request.PlanID,
 			"started_at":              start,
 			"expires_at":              expires,
+			"period":                  models.PeriodMonthly,
 			"expiry_reminder_sent_at": nil,
 		}).Error; err != nil {
 			return err

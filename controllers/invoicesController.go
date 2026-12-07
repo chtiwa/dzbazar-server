@@ -25,6 +25,7 @@ import (
 // ShopSubscription the same way ApprovePlanSwitchRequest does.
 type CreateInvoiceInput struct {
 	PlanID string `json:"planId" binding:"required"`
+	Period string `json:"period" binding:"omitempty,oneof=monthly yearly"`
 }
 
 // transferFeeRate is Redot's cut on every manual payment, added on top of
@@ -54,19 +55,24 @@ var ErrDowngradeNotSupported = gorm.ErrInvalidData
 // remainingDays is days left until currentPlan's period ends (0 if already
 // expired or unknown); it is the caller's job to compute it from
 // sub.ExpiresAt and clamp it at 0.
-func billedPlanAmount(targetPlan models.Plan, currentPlan models.Plan, hasActiveSub bool, remainingDays int) (float64, error) {
+//
+// period is the cycle being bought; subPeriod is the cycle the current
+// subscription runs on. A prorated upgrade keeps the current cycle and expiry,
+// so it is priced on subPeriod (diff * remainingDays / cycle days); renewals
+// and fresh buys are priced on period.
+func billedPlanAmount(targetPlan models.Plan, currentPlan models.Plan, hasActiveSub bool, remainingDays int, period, subPeriod string) (float64, error) {
 	if !hasActiveSub || currentPlan.Price == 0 {
-		return targetPlan.Price, nil
+		return models.PeriodPrice(targetPlan.Price, period), nil
 	}
 	if targetPlan.ID == currentPlan.ID {
-		return targetPlan.Price, nil
+		return models.PeriodPrice(targetPlan.Price, period), nil
 	}
 	if targetPlan.Price < currentPlan.Price {
 		return 0, ErrDowngradeNotSupported
 	}
 
-	diff := targetPlan.Price - currentPlan.Price
-	prorated := diff * float64(remainingDays) / 30
+	diff := models.PeriodPrice(targetPlan.Price, subPeriod) - models.PeriodPrice(currentPlan.Price, subPeriod)
+	prorated := diff * float64(remainingDays) / float64(models.PeriodDays(subPeriod))
 	if prorated < 0 {
 		prorated = 0
 	}
@@ -139,7 +145,16 @@ func CreateInvoice(c *gin.Context) {
 		}
 	}
 
-	billedAmount, err := billedPlanAmount(plan, sub.Plan, hasActiveSub, remainingDays)
+	period := body.Period
+	if period == "" {
+		period = models.PeriodMonthly
+	}
+	subPeriod := sub.Period
+	if subPeriod == "" {
+		subPeriod = models.PeriodMonthly
+	}
+
+	billedAmount, err := billedPlanAmount(plan, sub.Plan, hasActiveSub, remainingDays, period, subPeriod)
 	if err != nil {
 		// Downgrade = don't renew. The paid plan runs to ExpiresAt; once it
 		// lapses, billedPlanAmount bills the cheaper plan at full price.
@@ -153,9 +168,10 @@ func CreateInvoice(c *gin.Context) {
 	}
 	billedAmount += billedAmount * transferFeeRate
 
-	invoice := models.Invoice{ShopID: shopID, PlanID: planID, Amount: billedAmount, PaymentMethod: "redot", Status: "pending"}
+	invoice := models.Invoice{ShopID: shopID, PlanID: planID, Period: period, Amount: billedAmount, PaymentMethod: "redot", Status: "pending"}
 	if hasActiveSub && sub.ExpiresAt != nil && plan.ID != sub.PlanID && sub.Plan.Price > 0 {
 		invoice.ProratedExpiresAt = sub.ExpiresAt // mirrors renewedExpiry's prorated branch
+		invoice.Period = subPeriod                // prorated upgrade stays on the current cycle
 	}
 	if err := initializers.DB.Create(&invoice).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Failed to create invoice", err)

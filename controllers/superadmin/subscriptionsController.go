@@ -163,6 +163,7 @@ func SetShopSubscription(c *gin.Context) {
 			"plan_id":                 planID,
 			"started_at":              start,
 			"expires_at":              expires,
+			"period":                  models.PeriodMonthly,
 			"expiry_reminder_sent_at": nil,
 		}).Error
 	})

@@ -83,7 +83,7 @@ func TestRenewedExpiry(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := renewedExpiry(tc.currentPlanID, tc.targetPlanID, tc.currentPrice, tc.currentExpiresAt, now)
+			got := renewedExpiry(tc.currentPlanID, tc.targetPlanID, tc.currentPrice, tc.currentExpiresAt, now, 30)
 			if !got.Equal(tc.want) {
 				t.Fatalf("renewedExpiry() = %v, want %v", got, tc.want)
 			}
