@@ -42,8 +42,8 @@ func loadLandingPageByShop(tx *gorm.DB, shopID, landingPageID uuid.UUID, landing
 		Preload("Product.Images", func(db *gorm.DB) *gorm.DB {
 			return db.Order("order_index ASC")
 		}).
-		Preload("Product.Variants").
-		Preload("Product.Variants.VariantItems").
+		Preload("Product.Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Product.Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Product.Combinations", "retired = ?", false).
 		Preload("Product.Combinations.Option1").
 		Preload("Product.Combinations.Option2").
@@ -434,8 +434,8 @@ func IndexLandingPage(c *gin.Context) {
 		Preload("Product.Images", func(db *gorm.DB) *gorm.DB {
 			return db.Order("order_index ASC")
 		}).
-		Preload("Product.Variants").
-		Preload("Product.Variants.VariantItems").
+		Preload("Product.Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Product.Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Product.Combinations", "retired = ?", false).
 		Preload("Product.Combinations.Option1").
 		Preload("Product.Combinations.Option2").

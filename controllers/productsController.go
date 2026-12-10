@@ -1,6 +1,7 @@
 package controllers
 
 import (
+	"gorm.io/gorm"
 	"context"
 	"encoding/json"
 	"errors"
@@ -756,8 +757,8 @@ func GetProductsByShopAdmin(c *gin.Context) {
 	db := initializers.DB.Model(&models.Product{}).
 		Where("products.shop_id = ?", shopID).
 		Preload("Images").
-		Preload("Variants").
-		Preload("Variants.VariantItems").
+		Preload("Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Combinations", "retired = ?", false)
 
 	if search != "" {
@@ -875,8 +876,8 @@ func GetProductByIDAdmin(c *gin.Context) {
 	err = initializers.DB.
 		Where("id = ? AND shop_id = ?", productID, shopID).
 		Preload("Images").
-		Preload("Variants").
-		Preload("Variants.VariantItems").
+		Preload("Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Combinations", "retired = ?", false).
 		Preload("Combinations.Option1").
 		Preload("Combinations.Option2").
@@ -1119,8 +1120,8 @@ func IndexProductBySlug(c *gin.Context) {
 	err = initializers.DB.
 		Where("id = ? AND shop_id = ? AND active = ? AND hidden_by_platform_at IS NULL", productID, shop.ID, true).
 		Preload("Images").
-		Preload("Variants").
-		Preload("Variants.VariantItems").
+		Preload("Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Combinations", "retired = ?", false).
 		Preload("Combinations.Option1").
 		Preload("Combinations.Option2").
@@ -1784,8 +1785,8 @@ func UpdateProductByShop(c *gin.Context) {
 
 	if err := tx.
 		Preload("Images").
-		Preload("Variants").
-		Preload("Variants.VariantItems").
+		Preload("Variants", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
+		Preload("Variants.VariantItems", func(db *gorm.DB) *gorm.DB { return db.Order("created_at ASC") }).
 		Preload("Combinations", "retired = ?", false).
 		Where("id = ? AND shop_id = ?", productID, shopID).
 		First(&product).Error; err != nil {
