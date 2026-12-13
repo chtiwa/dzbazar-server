@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/services"
+	"github.com/chtiwa/dzbazar-server/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 )
@@ -20,12 +21,12 @@ func GetConfirmationRates(c *gin.Context) {
 
 	var from, to *time.Time
 	if fromStr := c.Query("from"); fromStr != "" {
-		if parsed, parseErr := time.Parse("2006-01-02", fromStr); parseErr == nil {
+		if parsed, parseErr := utils.ParseDay(fromStr); parseErr == nil {
 			from = &parsed
 		}
 	}
 	if toStr := c.Query("to"); toStr != "" {
-		if parsed, parseErr := time.Parse("2006-01-02", toStr); parseErr == nil {
+		if parsed, parseErr := utils.ParseDay(toStr); parseErr == nil {
 			next := parsed.AddDate(0, 0, 1)
 			to = &next
 		}

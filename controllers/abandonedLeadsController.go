@@ -178,7 +178,7 @@ func GetAbandonedLeadsByShopID(c *gin.Context) {
 	baseQuery := initializers.DB.Model(&models.AbandonedLead{}).Where("shop_id = ?", shopID)
 
 	if dateFrom != "" {
-		if parsed, err := time.Parse("2006-01-02", dateFrom); err == nil {
+		if parsed, err := utils.ParseDay(dateFrom); err == nil {
 			baseQuery = baseQuery.Where("created_at >= ?", parsed)
 		}
 	}

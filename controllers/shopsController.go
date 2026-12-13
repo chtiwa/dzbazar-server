@@ -49,8 +49,10 @@ type UpdateShopInput struct {
 	BanIncognitoEnabled  *bool `form:"banIncognitoEnabled"`
 	BanVpnEnabled        *bool `form:"banVpnEnabled"`
 	BanDatacenterEnabled *bool `form:"banDatacenterEnabled"`
+	BanFacebookIDEnabled *bool `form:"banFacebookIdEnabled"`
+	BanTiktokIDEnabled   *bool `form:"banTiktokIdEnabled"`
 	FreeDeliveryEnabled  *bool `form:"freeDeliveryEnabled"`
-	AutoAssignEnabled    *bool `form:"autoAssignEnabled"`
+	AutoAssignEnabled   *bool `form:"autoAssignEnabled"`
 	OrderCooldownHours   *int  `form:"orderCooldownHours"`
 }
 
@@ -614,6 +616,12 @@ func UpdateShop(c *gin.Context) {
 	}
 	if input.BanDatacenterEnabled != nil {
 		updateData["ban_datacenter_enabled"] = *input.BanDatacenterEnabled
+	}
+	if input.BanFacebookIDEnabled != nil {
+		updateData["ban_facebook_id_enabled"] = *input.BanFacebookIDEnabled
+	}
+	if input.BanTiktokIDEnabled != nil {
+		updateData["ban_tiktok_id_enabled"] = *input.BanTiktokIDEnabled
 	}
 	if input.FreeDeliveryEnabled != nil {
 		updateData["free_delivery_enabled"] = *input.FreeDeliveryEnabled

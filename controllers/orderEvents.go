@@ -251,16 +251,8 @@ func processOrderEvent(orderID uuid.UUID, isStaffOrder bool) {
 	// instead tanked ad delivery — Meta's optimization needs the signal close
 	// to the click, not hours later once an admin gets to it.
 	//
-	// Eligibility no longer depends on the client-derived ConversionSource
-	// (see getTrackingParams in client/src/utils/tracking.ts): that value is
-	// decided from fbp/fbc/fbclid cookies, which iOS ITP's 7-day cap, in-app
-	// browsers, and plain cookie clearing routinely wipe out — silently
-	// mislabeling real Facebook-driven orders as "organic" and skipping the
-	// send. Every non-hidden order for a shop with the matching pixel
-	// configured now gets the send attempt, passing along whatever
-	// fbc/fbp/fbclid/ttclid happen to be present; ConversionSource itself is
-	// untouched and still used for attribution/ban-matching elsewhere
-	// (ordersController.go).
+	// Only Facebook-attributed orders are sent (see sendMetaPurchaseIfEligible),
+	// so Meta's count is expected to be lower than the dashboard's total.
 	sendMetaPurchaseIfEligible(&fullOrder)
 
 	sendSheetsExportIfEligible(&fullOrder)
@@ -296,7 +288,7 @@ func sendMetaPurchaseIfEligible(order *models.Order) {
 		return
 	}
 
-	accessToken, decErr := services.DecryptField(px.AccessToken)
+	accessToken, decErr := services.DecryptPixelAccessToken(px.AccessToken)
 	if decErr != nil {
 		log.Printf("meta capi: skip order=%s shop=%s: failed to decrypt pixel access token: %v", order.ID, order.ShopID, decErr)
 		return
@@ -602,6 +594,9 @@ func retryPendingMetaPurchases() {
 		Where("is_hidden = ?", false).
 		Where("status <> ?", "Abandonné").
 		Where("created_at < ?", cutoff).
+		// "all" mode: the browser pixel already sent these, and Meta only dedupes
+		// for 48h — a later retry would count the sale twice.
+		Where("created_at > ? OR shop_id NOT IN (?)", time.Now().Add(-47*time.Hour), shopsIn("all")).
 		Where("shop_id IN (?) OR (shop_id IN (?) AND status IN ?) OR (shop_id IN (?) AND status = ?)",
 			shopsIn("all"), shopsIn("confirmed"), metaConfirmedStatuses, shopsIn("delivered"), "Livré").
 		Where("conversion_source = ? OR COALESCE(f_bclid,'') <> '' OR COALESCE(f_bc,'') <> ''", "facebook").

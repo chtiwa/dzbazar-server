@@ -8,6 +8,7 @@ import (
 
 	"github.com/chtiwa/dzbazar-server/initializers"
 	"github.com/chtiwa/dzbazar-server/services"
+	"github.com/chtiwa/dzbazar-server/utils"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -109,12 +110,12 @@ func GetOrdersDashboard(c *gin.Context) {
 	var fromTime, toTime time.Time
 	hasDateFilter := fromStr != "" && toStr != ""
 	if hasDateFilter {
-		fromTime, err = time.Parse("2006-01-02", fromStr)
+		fromTime, err = utils.ParseDay(fromStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid from date"})
 			return
 		}
-		toTime, err = time.Parse("2006-01-02", toStr)
+		toTime, err = utils.ParseDay(toStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid to date"})
 			return
@@ -170,8 +171,8 @@ func GetOrdersDashboard(c *gin.Context) {
 		dailyQ = dailyQ.Where(orderContainsProductSQL, productID)
 	}
 	dailyQ = dailyQ.Scopes(platformScope(platform))
-	if err := dailyQ.Select("DATE(created_at)::text AS label, COUNT(*) AS count").
-		Group("DATE(created_at)").Order("DATE(created_at) ASC").Scan(&daily).Error; err != nil {
+	if err := dailyQ.Select("DATE(created_at AT TIME ZONE 'Africa/Algiers')::text AS label, COUNT(*) AS count").
+		Group("DATE(created_at AT TIME ZONE 'Africa/Algiers')").Order("DATE(created_at AT TIME ZONE 'Africa/Algiers') ASC").Scan(&daily).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching daily stats", err)
 		return
 	}
@@ -187,8 +188,8 @@ func GetOrdersDashboard(c *gin.Context) {
 		weeklyQ = weeklyQ.Where(orderContainsProductSQL, productID)
 	}
 	weeklyQ = weeklyQ.Scopes(platformScope(platform))
-	if err := weeklyQ.Select("TO_CHAR(DATE_TRUNC('week', created_at), 'IYYY-IW') AS label, COUNT(*) AS count").
-		Group("DATE_TRUNC('week', created_at)").Order("DATE_TRUNC('week', created_at) ASC").Scan(&weekly).Error; err != nil {
+	if err := weeklyQ.Select("TO_CHAR(DATE_TRUNC('week', created_at AT TIME ZONE 'Africa/Algiers'), 'IYYY-IW') AS label, COUNT(*) AS count").
+		Group("DATE_TRUNC('week', created_at AT TIME ZONE 'Africa/Algiers')").Order("DATE_TRUNC('week', created_at AT TIME ZONE 'Africa/Algiers') ASC").Scan(&weekly).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching weekly stats", err)
 		return
 	}
@@ -204,8 +205,8 @@ func GetOrdersDashboard(c *gin.Context) {
 		monthlyQ = monthlyQ.Where(orderContainsProductSQL, productID)
 	}
 	monthlyQ = monthlyQ.Scopes(platformScope(platform))
-	if err := monthlyQ.Select("TO_CHAR(DATE_TRUNC('month', created_at), 'YYYY-MM') AS label, COUNT(*) AS count").
-		Group("DATE_TRUNC('month', created_at)").Order("DATE_TRUNC('month', created_at) ASC").Scan(&monthly).Error; err != nil {
+	if err := monthlyQ.Select("TO_CHAR(DATE_TRUNC('month', created_at AT TIME ZONE 'Africa/Algiers'), 'YYYY-MM') AS label, COUNT(*) AS count").
+		Group("DATE_TRUNC('month', created_at AT TIME ZONE 'Africa/Algiers')").Order("DATE_TRUNC('month', created_at AT TIME ZONE 'Africa/Algiers') ASC").Scan(&monthly).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching monthly stats", err)
 		return
 	}
@@ -470,12 +471,12 @@ func GetPagePerformance(c *gin.Context) {
 	var fromTime, toTime time.Time
 	hasDateFilter := fromStr != "" && toStr != ""
 	if hasDateFilter {
-		fromTime, err = time.Parse("2006-01-02", fromStr)
+		fromTime, err = utils.ParseDay(fromStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid from date"})
 			return
 		}
-		toTime, err = time.Parse("2006-01-02", toStr)
+		toTime, err = utils.ParseDay(toStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid to date"})
 			return
@@ -537,7 +538,7 @@ type HourCount struct {
 }
 
 // GetOrdersByHour returns order counts grouped by hour-of-day (0-23, Postgres
-// session-local time — same no-timezone-conversion convention as the rest of
+// Algerian local time, like the rest of
 // this file). Pro-plan gated via services.HasOrderHourlyStats.
 func GetOrdersByHour(c *gin.Context) {
 	shopID, err := uuid.Parse(c.Param("shopId"))
@@ -561,12 +562,12 @@ func GetOrdersByHour(c *gin.Context) {
 	var fromTime, toTime time.Time
 	hasDateFilter := fromStr != "" && toStr != ""
 	if hasDateFilter {
-		fromTime, err = time.Parse("2006-01-02", fromStr)
+		fromTime, err = utils.ParseDay(fromStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid from date"})
 			return
 		}
-		toTime, err = time.Parse("2006-01-02", toStr)
+		toTime, err = utils.ParseDay(toStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid to date"})
 			return
@@ -594,8 +595,8 @@ func GetOrdersByHour(c *gin.Context) {
 		q = q.Where(orderContainsProductSQL, productID)
 	}
 	q = q.Scopes(platformScope(platform))
-	if err := q.Select("EXTRACT(HOUR FROM created_at)::int AS hour, COUNT(*) AS count").
-		Group("EXTRACT(HOUR FROM created_at)").Order("hour ASC").Scan(&byHour).Error; err != nil {
+	if err := q.Select("EXTRACT(HOUR FROM created_at AT TIME ZONE 'Africa/Algiers')::int AS hour, COUNT(*) AS count").
+		Group("EXTRACT(HOUR FROM created_at AT TIME ZONE 'Africa/Algiers')").Order("hour ASC").Scan(&byHour).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching hourly stats", err)
 		return
 	}
@@ -627,12 +628,12 @@ func GetWilayaDeliveryRates(c *gin.Context) {
 	var fromTime, toTime time.Time
 	hasDateFilter := fromStr != "" && toStr != ""
 	if hasDateFilter {
-		fromTime, err = time.Parse("2006-01-02", fromStr)
+		fromTime, err = utils.ParseDay(fromStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid from date"})
 			return
 		}
-		toTime, err = time.Parse("2006-01-02", toStr)
+		toTime, err = utils.ParseDay(toStr)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid to date"})
 			return

@@ -289,6 +289,16 @@ func GetShopSubscription(c *gin.Context) {
 		sub = nil
 	}
 
+	// Covered by the owner's paid plan on another shop: show that plan (and its
+	// expiry) instead of this shop's raw trial/expired row.
+	covered := false
+	if cover, ok, cErr := services.CoveringSubscription(shopID); cErr != nil {
+		RespondError(c, http.StatusInternalServerError, "Failed to fetch subscription", cErr)
+		return
+	} else if ok {
+		sub, covered = &cover, true
+	}
+
 	var pendingRequest *models.PlanSwitchRequest
 	err = initializers.DB.Preload("Plan").Where("shop_id = ? AND status = 'pending'", shopID).First(&pendingRequest).Error
 	if err != nil && err != gorm.ErrRecordNotFound {
@@ -307,6 +317,7 @@ func GetShopSubscription(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
 		"subscription":   sub,
+		"coveredByOwner": covered,
 		"pendingRequest": pendingRequest,
 		"credits":        credits,
 	}})

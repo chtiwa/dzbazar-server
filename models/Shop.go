@@ -37,6 +37,12 @@ type Shop struct {
 	BanVpnEnabled        bool `gorm:"not null;default:false" json:"banVpnEnabled"`
 	BanDatacenterEnabled bool `gorm:"not null;default:false" json:"banDatacenterEnabled"`
 
+	// Master switches for the owner's per-client fbp/ttp bans (FlaggedClient).
+	// Off = existing flags stay stored but stop blocking orders; on again = they
+	// resume. Default on so nothing changes for existing shops.
+	BanFacebookIDEnabled bool `gorm:"not null;default:true" json:"banFacebookIdEnabled"`
+	BanTiktokIDEnabled   bool `gorm:"not null;default:true" json:"banTiktokIdEnabled"`
+
 	// When on, checkout always charges 0 for shipping regardless of the
 	// wilaya's DeliveryRate — see services.ResolveShipping.
 	FreeDeliveryEnabled bool `gorm:"not null;default:false" json:"freeDeliveryEnabled"`

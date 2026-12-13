@@ -47,6 +47,17 @@ func shopSubscription(shopID uuid.UUID) (models.ShopSubscription, error) {
 	return sub, nil
 }
 
+// CoveringSubscription returns the owner's paid subscription (on another shop)
+// that covers this shop, if its own plan is not already paid. UIs show it so a
+// covered shop reads "Pro", not its raw expired/trial row.
+func CoveringSubscription(shopID uuid.UUID) (models.ShopSubscription, bool, error) {
+	own, err := ownSubscription(shopID)
+	if err != nil || own.Plan.Price > 0 {
+		return own, false, err
+	}
+	return inheritedSubscription(shopID)
+}
+
 func inheritedSubscription(shopID uuid.UUID) (models.ShopSubscription, bool, error) {
 	var sub models.ShopSubscription
 	err := initializers.DB.Preload("Plan").
@@ -432,7 +443,7 @@ func CheckPixelLimit(shopID uuid.UUID, platform string) error {
 func CheckShopLimit(owner models.User) error {
 	var owned int64
 	if err := initializers.DB.Model(&models.Shop{}).
-		Where("owner_id = ?", owner.ID).Count(&owned).Error; err != nil {
+		Where("owner_id = ? AND deleted_at IS NULL", owner.ID).Count(&owned).Error; err != nil {
 		return err
 	}
 

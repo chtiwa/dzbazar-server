@@ -3,10 +3,10 @@ package superadmin
 import (
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
 	"github.com/chtiwa/dzbazar-server/models"
+	"github.com/chtiwa/dzbazar-server/utils"
 	"github.com/gin-gonic/gin"
 )
 
@@ -36,12 +36,12 @@ func ListAuditLogs(c *gin.Context) {
 		dateTo = dateFrom
 	}
 	if dateFrom != "" {
-		if parsed, err := time.Parse("2006-01-02", dateFrom); err == nil {
+		if parsed, err := utils.ParseDay(dateFrom); err == nil {
 			db = db.Where("created_at >= ?", parsed)
 		}
 	}
 	if dateTo != "" {
-		if parsed, err := time.Parse("2006-01-02", dateTo); err == nil {
+		if parsed, err := utils.ParseDay(dateTo); err == nil {
 			db = db.Where("created_at < ?", parsed.AddDate(0, 0, 1))
 		}
 	}

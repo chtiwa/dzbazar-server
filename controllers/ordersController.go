@@ -218,13 +218,13 @@ func GetOrdersByShopID(c *gin.Context) {
 	}
 
 	if dateFrom != "" {
-		if parsed, err := time.Parse("2006-01-02", dateFrom); err == nil {
+		if parsed, err := utils.ParseDay(dateFrom); err == nil {
 			baseQuery = baseQuery.Where("orders.created_at >= ?", parsed)
 		}
 	}
 
 	if dateTo != "" {
-		if parsed, err := time.Parse("2006-01-02", dateTo); err == nil {
+		if parsed, err := utils.ParseDay(dateTo); err == nil {
 			baseQuery = baseQuery.Where("orders.created_at < ?", parsed.AddDate(0, 0, 1))
 		}
 	}
@@ -496,6 +496,19 @@ func CreateOrderByShopID(c *gin.Context) {
 		banPlatform, banClientID = "facebook", body.FBp
 	case "tiktok":
 		banPlatform, banClientID = "tiktok", body.TTp
+	}
+
+	if banClientID != "" {
+		// Owner master switch per platform; lookup error keeps the ban enforced.
+		col := "ban_facebook_id_enabled"
+		if banPlatform == "tiktok" {
+			col = "ban_tiktok_id_enabled"
+		}
+		enabled := true
+		initializers.DB.Model(&models.Shop{}).Where("id = ?", parsedShopID).Pluck(col, &enabled)
+		if !enabled {
+			banClientID = ""
+		}
 	}
 
 	if banClientID != "" {
