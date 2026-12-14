@@ -1471,7 +1471,8 @@ func UpdateProductByShop(c *gin.Context) {
 		}
 	}
 
-	if len(body.Variants) == 0 && len(body.Combinations) > 0 {
+	// A variant-less product still has exactly one (option-less) default row.
+	if len(body.Variants) == 0 && len(body.Combinations) > 1 {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"success": false,
 			"message": "Combinations cannot be provided without variants",
