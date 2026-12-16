@@ -47,9 +47,13 @@ func SendFacebookPurchase(pixelID, accessToken, orderID, fullName, phone string,
 	// numbers are stored as 05xxxxxxxx, so a raw hash never matches.
 	hashedPhone := hashData(normalizePhoneForHashing(phone))
 
-	parts := strings.Split(fullName, " ")
-	first := parts[0]
-	last := ""
+	// Fields, not Split(" "): trailing/double spaces in names ("وهاب ") gave an
+	// empty last name, so ln was dropped.
+	parts := strings.Fields(fullName)
+	first, last := "", ""
+	if len(parts) > 0 {
+		first = parts[0]
+	}
 	if len(parts) > 1 {
 		last = parts[len(parts)-1]
 	}
@@ -150,6 +154,7 @@ func normalizePhoneForHashing(phone string) string {
 		}
 		return -1
 	}, phone)
+	digits = strings.TrimPrefix(digits, "00") // 00213… international form
 	digits = strings.TrimPrefix(digits, "0")
 	if digits == "" {
 		return ""
