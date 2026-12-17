@@ -75,7 +75,10 @@ func syncZrOrderStatuses() {
 	}
 
 	for _, shopID := range shopIDs {
-		syncShopZrOrders(shopID)
+		syncShopOrders(shopID, findZrIntegration)
+		// Leopard runs on the same platform/API (see leopardBaseURL), so it
+		// reuses the same sync, scoped to orders shipped via its integration.
+		syncShopOrders(shopID, findLeopardIntegration)
 	}
 }
 
@@ -95,17 +98,18 @@ func mapZrStatusToLocal(zrStatus string) string {
 	}
 }
 
-// syncShopZrOrders pages through a single shop's ZR parcels and updates the
-// status of any local order whose externalId matches a resolved ZR parcel.
-func syncShopZrOrders(shopID uuid.UUID) {
-	integration, err := findZrIntegration(shopID)
+// syncShopOrders pages through a single shop's parcels at the carrier given by
+// find (ZR or Leopard) and updates the status of any local order whose
+// externalId matches a resolved parcel.
+func syncShopOrders(shopID uuid.UUID, find func(uuid.UUID) (*models.DeliveryCompany, error)) {
+	integration, err := find(shopID)
 	if err != nil {
 		return
 	}
 
 	var orders []models.Order
 	if err := initializers.DB.
-		Where("shop_id = ? AND is_shipped = ? AND status = ? AND tracking_number <> ''", shopID, true, zrShippedStatus).
+		Where("shop_id = ? AND is_shipped = ? AND status = ? AND tracking_number <> '' AND (shipped_via_id = ? OR shipped_via_id IS NULL)", shopID, true, zrShippedStatus, integration.AvailableDeliveryCompanyID).
 		Find(&orders).Error; err != nil || len(orders) == 0 {
 		return
 	}
@@ -125,7 +129,7 @@ func syncShopZrOrders(shopID uuid.UUID) {
 			"pageNumber": page,
 		})
 
-		req, _ := http.NewRequest("POST", zrBaseURL+"/api/v1/parcels/search", bytes.NewBuffer(reqBody))
+		req, _ := http.NewRequest("POST", zrBaseFor(integration)+"/api/v1/parcels/search", bytes.NewBuffer(reqBody))
 		zrAuthHeaders(req, integration)
 		req.Header.Set("Content-Type", "application/json")
 

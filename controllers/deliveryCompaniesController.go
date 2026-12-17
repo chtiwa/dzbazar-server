@@ -391,11 +391,21 @@ func ConnectDeliveryCompany(c *gin.Context) {
 		}
 	}
 	if strings.EqualFold(strings.TrimSpace(available.Name), "zr express") {
-		valid, errMsg := validateZrCredentials(body.Token, body.MerchantID)
+		valid, errMsg := validateZrCredentials(zrBaseURL, body.Token, body.MerchantID)
 		if !valid {
 			c.JSON(http.StatusBadRequest, gin.H{
 				"success": false,
 				"message": fmt.Sprintf("Identifiants ZR Express invalides: %s", errMsg),
+			})
+			return
+		}
+	}
+	if strings.Contains(strings.ToLower(available.Name), "leopard") {
+		valid, errMsg := validateZrCredentials(leopardBaseURL(), body.Token, body.MerchantID)
+		if !valid {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"success": false,
+				"message": fmt.Sprintf("Identifiants Leopard Express invalides: %s", errMsg),
 			})
 			return
 		}
@@ -642,8 +652,13 @@ func GetDeliveryCompanyBureauOptions(c *gin.Context) {
 	name := strings.ToLower(integration.AvailableDeliveryCompany.Name)
 
 	switch {
-	case strings.Contains(name, "zr"):
-		wilaya, ok := findZrWilayaTerritory(wilayaID)
+	case strings.Contains(name, "zr"), strings.Contains(name, "leopard"):
+		territories, terr := zrTerritoriesFor(&integration)
+		if terr != nil {
+			RespondError(c, http.StatusBadGateway, "Impossible de charger les zones du transporteur", terr)
+			return
+		}
+		wilaya, ok := findZrWilayaTerritory(territories, wilayaID)
 		if !ok {
 			c.JSON(http.StatusOK, gin.H{"success": true, "data": []bureauOption{}})
 			return

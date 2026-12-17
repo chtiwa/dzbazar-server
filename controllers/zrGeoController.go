@@ -65,15 +65,15 @@ type zrHub struct {
 	} `json:"address"`
 }
 
-func zrHubsCacheKey(shopID uuid.UUID) string {
-	return fmt.Sprintf("zr:geo:hubs:%s", shopID)
+func zrHubsCacheKey(integration *models.DeliveryCompany) string {
+	return fmt.Sprintf("zr:geo:hubs:%s", integration.ID)
 }
 
 // loadZrHubs returns the shop's ZR hub list, served from a 24h Redis cache and
 // lazily refetched on miss. A stale cached copy is served on fetch error
 // rather than failing the caller outright.
 func loadZrHubs(shopID uuid.UUID, integration *models.DeliveryCompany) ([]zrHub, error) {
-	cacheKey := zrHubsCacheKey(shopID)
+	cacheKey := zrHubsCacheKey(integration)
 
 	if cached, err := initializers.RClient.Get(initializers.Ctx, cacheKey).Result(); err == nil {
 		var hubs []zrHub
@@ -101,8 +101,14 @@ func loadZrHubs(shopID uuid.UUID, integration *models.DeliveryCompany) ([]zrHub,
 }
 
 func fetchZrHubs(integration *models.DeliveryCompany) ([]zrHub, error) {
+	return zrSearchAll[zrHub](integration, "/api/v1/hubs/search")
+}
+
+// zrSearchAll pages through one of the ZR-family POST .../search endpoints
+// (hubs, territories) on the carrier host matching the integration.
+func zrSearchAll[T any](integration *models.DeliveryCompany, path string) ([]T, error) {
 	httpClient := &http.Client{Timeout: 15 * time.Second}
-	all := make([]zrHub, 0, zrGeoPageSize)
+	all := make([]T, 0, zrGeoPageSize)
 
 	for page := 1; page <= zrGeoMaxPages; page++ {
 		// Confirmed live: ZR's search endpoints 500 if optional filter fields
@@ -113,31 +119,31 @@ func fetchZrHubs(integration *models.DeliveryCompany) ([]zrHub, error) {
 			"pageNumber": page,
 		})
 
-		req, _ := http.NewRequest("POST", zrBaseURL+"/api/v1/hubs/search", bytes.NewBuffer(reqBody))
+		req, _ := http.NewRequest("POST", zrBaseFor(integration)+path, bytes.NewBuffer(reqBody))
 		zrAuthHeaders(req, integration)
 		req.Header.Set("Content-Type", "application/json")
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			return nil, fmt.Errorf("impossible de joindre ZR Express: %w", err)
+			return nil, fmt.Errorf("impossible de joindre le transporteur: %w", err)
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("ZR Express hubs/search a échoué (%d)", resp.StatusCode)
+			return nil, fmt.Errorf("%s a échoué (%d)", path, resp.StatusCode)
 		}
 
 		var pageResult struct {
-			Items      []zrHub `json:"items"`
-			TotalCount int     `json:"totalCount"`
+			Items      []T `json:"items"`
+			TotalCount int `json:"totalCount"`
 		}
 		if err := json.Unmarshal(body, &pageResult); err != nil {
-			return nil, fmt.Errorf("réponse hubs/search invalide: %w", err)
+			return nil, fmt.Errorf("réponse %s invalide: %w", path, err)
 		}
 
 		if len(pageResult.Items) == 0 {
-			log.Printf("zr geo: hubs/search page %d returned 0 parsed rows, raw body: %s", page, truncateForLog(body))
+			log.Printf("zr geo: %s page %d returned 0 parsed rows, raw body: %s", path, page, truncateForLog(body))
 		}
 
 		all = append(all, pageResult.Items...)
@@ -149,14 +155,33 @@ func fetchZrHubs(integration *models.DeliveryCompany) ([]zrHub, error) {
 	return all, nil
 }
 
+// zrTerritoriesFor returns the territory catalog for the integration's carrier.
+// ZR uses the compiled-in dump; Leopard runs its own database, so its GUIDs
+// differ and are fetched live (24h Redis cache, stale copy served on error).
+func zrTerritoriesFor(integration *models.DeliveryCompany) ([]initializers.ZrTerritorySeed, error) {
+	if !isLeopard(integration) {
+		return initializers.GetZrTerritories()
+	}
+	key := fmt.Sprintf("leopard:geo:territories:%s", integration.ID)
+	if cached, err := initializers.RClient.Get(initializers.Ctx, key).Result(); err == nil {
+		var t []initializers.ZrTerritorySeed
+		if json.Unmarshal([]byte(cached), &t) == nil && len(t) > 0 {
+			return t, nil
+		}
+	}
+	t, err := zrSearchAll[initializers.ZrTerritorySeed](integration, "/api/v1/territories/search")
+	if err != nil {
+		return nil, err
+	}
+	if encoded, err := json.Marshal(t); err == nil {
+		initializers.RClient.Set(initializers.Ctx, key, encoded, zrGeoCacheTTL)
+	}
+	return t, nil
+}
+
 // findZrWilayaTerritory returns the wilaya-level territory for an Algerian
 // wilaya code, sourced from the static zr_territories.json.
-func findZrWilayaTerritory(stateCode string) (initializers.ZrTerritorySeed, bool) {
-	territories, err := initializers.GetZrTerritories()
-	if err != nil {
-		return initializers.ZrTerritorySeed{}, false
-	}
-
+func findZrWilayaTerritory(territories []initializers.ZrTerritorySeed, stateCode string) (initializers.ZrTerritorySeed, bool) {
 	// Compare numerically, not as strings: the storefront sends zero-padded
 	// codes ("06" for Bejaia) which never equal ZR's unpadded int code (6).
 	code, err := strconv.Atoi(strings.TrimSpace(stateCode))
@@ -175,12 +200,7 @@ func findZrWilayaTerritory(stateCode string) (initializers.ZrTerritorySeed, bool
 // findZrCommuneTerritory returns the commune-level territory within a wilaya
 // matching cityName: exact match, then contains, then falls back to the
 // first commune in that wilaya (same ladder as Osen's findOsenMunicipalityID).
-func findZrCommuneTerritory(wilayaID, cityName string) (initializers.ZrTerritorySeed, bool) {
-	territories, err := initializers.GetZrTerritories()
-	if err != nil {
-		return initializers.ZrTerritorySeed{}, false
-	}
-
+func findZrCommuneTerritory(territories []initializers.ZrTerritorySeed, wilayaID, cityName string) (initializers.ZrTerritorySeed, bool) {
 	var communes []initializers.ZrTerritorySeed
 	for _, t := range territories {
 		if t.Level == "commune" && t.ParentID == wilayaID {
@@ -213,13 +233,13 @@ func findZrCommuneTerritory(wilayaID, cityName string) (initializers.ZrTerritory
 // commune-level district territory (deliveryAddress.districtTerritoryId).
 // Both are pure in-memory lookups against the static territory list — no
 // network call, no per-shop caching needed.
-func resolveZrTerritoryID(stateCode, stateName, cityName string) (wilayaID string, districtID string, err error) {
-	wilaya, ok := findZrWilayaTerritory(stateCode)
+func resolveZrTerritoryID(territories []initializers.ZrTerritorySeed, stateCode, stateName, cityName string) (wilayaID string, districtID string, err error) {
+	wilaya, ok := findZrWilayaTerritory(territories, stateCode)
 	if !ok {
 		return "", "", fmt.Errorf("aucune correspondance pour la wilaya %s", stateName)
 	}
 
-	commune, ok := findZrCommuneTerritory(wilaya.ID, cityName)
+	commune, ok := findZrCommuneTerritory(territories, wilaya.ID, cityName)
 	if !ok {
 		return "", "", fmt.Errorf("commune introuvable pour %s", cityName)
 	}
@@ -245,7 +265,11 @@ const (
 // live-fetched (per-account), but the wilaya ID feeding the match is now the
 // static territory GUID instead of a live/guessed one.
 func resolveZrHubID(shopID uuid.UUID, integration *models.DeliveryCompany, stateCode, stateName, cityName string) (string, ZrHubMatchQuality, error) {
-	wilaya, ok := findZrWilayaTerritory(stateCode)
+	territories, err := zrTerritoriesFor(integration)
+	if err != nil {
+		return "", "", err
+	}
+	wilaya, ok := findZrWilayaTerritory(territories, stateCode)
 	if !ok {
 		return "", "", fmt.Errorf("wilaya ZR Express introuvable pour %s", stateName)
 	}
@@ -297,7 +321,7 @@ func RefreshZrGeo(c *gin.Context) {
 		return
 	}
 
-	initializers.RClient.Del(initializers.Ctx, zrHubsCacheKey(shopID))
+	initializers.RClient.Del(initializers.Ctx, zrHubsCacheKey(integration))
 
 	hubs, err := loadZrHubs(shopID, integration)
 	if err != nil {

@@ -261,3 +261,31 @@ func DeleteAbandonedLead(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Lead deleted"})
 }
+
+var abandonedLeadStatuses = map[string]bool{"new": true, "no_answer": true, "callback": true, "not_interested": true}
+
+func UpdateAbandonedLeadStatus(c *gin.Context) {
+	shopID, err := uuid.Parse(c.Param("shopId"))
+	leadID, err2 := uuid.Parse(c.Param("id"))
+	if err != nil || err2 != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid ID"})
+		return
+	}
+	var body struct {
+		Status string `json:"status"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil || !abandonedLeadStatuses[body.Status] {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid status"})
+		return
+	}
+	res := initializers.DB.Model(&models.AbandonedLead{}).Where("id = ? AND shop_id = ?", leadID, shopID).Update("status", body.Status)
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to update lead"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Lead not found"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Lead updated"})
+}

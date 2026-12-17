@@ -14,6 +14,7 @@ func AbandonedLeadsRoutes(router *gin.Engine) {
 		leads.POST("", middleware.RateLimitByIPShop("abandoned-lead", 30, time.Hour), controllers.CreateAbandonedLead)
 		leads.GET("", middleware.RequireAuthentication, middleware.RequireShopAccess("owner", "moderator"), middleware.RequirePlanFeature("abandoned"), controllers.GetAbandonedLeadsByShopID)
 		leads.GET("/excel", middleware.RequireAuthentication, middleware.RequireShopAccess("owner", "moderator"), middleware.RequirePlanFeature("abandoned"), middleware.RequireShopPermission("orders.export"), controllers.ExportAbandonedLeadsExcel)
+		leads.PATCH("/:id/status", middleware.RequireAuthentication, middleware.RequireShopAccess("owner", "moderator"), middleware.RequirePlanFeature("abandoned"), controllers.UpdateAbandonedLeadStatus)
 		leads.DELETE("/:id", middleware.RequireAuthentication, middleware.RequireShopAccess("owner"), controllers.DeleteAbandonedLead)
 	}
 }

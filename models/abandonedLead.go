@@ -19,4 +19,5 @@ type AbandonedLead struct {
 	FBp              string    `json:"fbp"`
 	FBc              string    `json:"fbc"`
 	ConversionSource string    `json:"conversionSource"`
+	Status           string    `gorm:"not null;default:new" json:"status"`
 }

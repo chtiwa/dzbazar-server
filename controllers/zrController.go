@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,28 @@ import (
 
 const zrBaseURL = "https://api.zrexpress.app"
 const zrDefaultWeightKg = 1.0
+
+// Leopard Express moved to the same platform/API as ZR Express (same team), so
+// it reuses every ZR code path below, only the host differs. Set
+// LEOPARD_API_URL (documented in .env.example).
+func leopardBaseURL() string {
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("LEOPARD_API_URL")), "/"); v != "" {
+		return v
+	}
+	return "https://app.leopard.clawdyatms.app" // API is served from the app host
+}
+
+func isLeopard(integration *models.DeliveryCompany) bool {
+	return strings.Contains(strings.ToLower(integration.AvailableDeliveryCompany.Name), "leopard")
+}
+
+// zrBaseFor picks the API host for the integration's carrier.
+func zrBaseFor(integration *models.DeliveryCompany) string {
+	if isLeopard(integration) {
+		return leopardBaseURL()
+	}
+	return zrBaseURL
+}
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
 // ZR Express auth: X-Tenant identifies the merchant's account, X-Api-Key is
@@ -41,8 +64,8 @@ const zrUserAgent = "DZBazare/1.0 (shipping integration)"
 
 // validateZrCredentials probes ZR with a cheap authenticated GET, since ZR has
 // no documented dedicated validate-token endpoint.
-func validateZrCredentials(token, tenantID string) (bool, string) {
-	req, err := http.NewRequest("GET", zrBaseURL+"/api/v1/delivery-pricing/rates", nil)
+func validateZrCredentials(baseURL, token, tenantID string) (bool, string) {
+	req, err := http.NewRequest("GET", baseURL+"/api/v1/delivery-pricing/rates", nil)
 	if err != nil {
 		return false, "Impossible de créer la requête de validation ZR Express"
 	}
@@ -243,7 +266,12 @@ func shipOrderToZr(c *gin.Context, order *models.Order, integration *models.Deli
 		cityName = order.Client.StopdeskPoint
 	}
 
-	wilayaID, districtID, err := resolveZrTerritoryID(order.Client.StateCode, order.Client.State, cityName)
+	territories, err := zrTerritoriesFor(integration)
+	if err != nil {
+		log.Printf("zr: territories load failed order=%s: %v", order.ID, err)
+		return nil, "", &osenShipError{http.StatusBadGateway, "Impossible de charger les zones de livraison du transporteur: " + err.Error()}
+	}
+	wilayaID, districtID, err := resolveZrTerritoryID(territories, order.Client.StateCode, order.Client.State, cityName)
 	if err != nil {
 		log.Printf("zr: territory resolve failed order=%s: %v", order.ID, err)
 		return nil, "", &osenShipError{http.StatusBadRequest, "Zone de livraison ZR Express non couverte"}
@@ -299,7 +327,7 @@ func shipOrderToZr(c *gin.Context, order *models.Order, integration *models.Deli
 	}
 
 	reqBody, _ := json.Marshal(zrReq)
-	createReq, err := http.NewRequest("POST", zrBaseURL+"/api/v1/parcels", bytes.NewBuffer(reqBody))
+	createReq, err := http.NewRequest("POST", zrBaseFor(integration)+"/api/v1/parcels", bytes.NewBuffer(reqBody))
 	if err != nil {
 		return nil, "", &osenShipError{http.StatusInternalServerError, "Impossible de créer la requête ZR Express"}
 	}
@@ -386,7 +414,9 @@ type createZrOrderInput struct {
 }
 
 // CreateZrOrder ships a single shop order to ZR Express.
-func CreateZrOrder(c *gin.Context) {
+func CreateZrOrder(c *gin.Context) { createCarrierOrder(c, findZrIntegration, "ZR Express") }
+
+func createCarrierOrder(c *gin.Context, find func(uuid.UUID) (*models.DeliveryCompany, error), label string) {
 	shopID, err := uuid.Parse(c.Param("shopId"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid shop ID"})
@@ -430,9 +460,9 @@ func CreateZrOrder(c *gin.Context) {
 		return
 	}
 
-	integration, err := findZrIntegration(shopID)
+	integration, err := find(shopID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "ZR Express n'est pas connecté à cette boutique"})
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": label + " n'est pas connecté à cette boutique"})
 		return
 	}
 
@@ -466,7 +496,9 @@ type bulkZrShipResult struct {
 }
 
 // BulkCreateZrOrders ships multiple shop orders to ZR Express in one request.
-func BulkCreateZrOrders(c *gin.Context) {
+func BulkCreateZrOrders(c *gin.Context) { bulkCreateCarrierOrders(c, findZrIntegration, "ZR Express") }
+
+func bulkCreateCarrierOrders(c *gin.Context, find func(uuid.UUID) (*models.DeliveryCompany, error), label string) {
 	shopID, err := uuid.Parse(c.Param("shopId"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid shop ID"})
@@ -479,9 +511,9 @@ func BulkCreateZrOrders(c *gin.Context) {
 		return
 	}
 
-	integration, err := findZrIntegration(shopID)
+	integration, err := find(shopID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "ZR Express n'est pas connecté à cette boutique"})
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": label + " n'est pas connecté à cette boutique"})
 		return
 	}
 
@@ -569,16 +601,18 @@ type zrSearchParcelsReq struct {
 
 // GetZrOrders proxies ZR Express's parcel search (tracking list) for the shop's
 // integration, translating skip/take into ZR's pageNumber/pageSize.
-func GetZrOrders(c *gin.Context) {
+func GetZrOrders(c *gin.Context) { getCarrierOrders(c, findZrIntegration, "ZR Express") }
+
+func getCarrierOrders(c *gin.Context, find func(uuid.UUID) (*models.DeliveryCompany, error), label string) {
 	shopID, err := uuid.Parse(c.Param("shopId"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid shop ID"})
 		return
 	}
 
-	integration, err := findZrIntegration(shopID)
+	integration, err := find(shopID)
 	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "ZR Express n'est pas connecté à cette boutique"})
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": label + " n'est pas connecté à cette boutique"})
 		return
 	}
 
@@ -592,7 +626,7 @@ func GetZrOrders(c *gin.Context) {
 	}
 	pageNumber := skip/take + 1
 
-	cacheKey := fmt.Sprintf("zr:orders:%s:%d:%d:%d", shopID, zrOrdersCacheVersion(shopID), skip, take)
+	cacheKey := fmt.Sprintf("zr:orders:%s:%d:%d:%d", integration.ID, zrOrdersCacheVersion(shopID), skip, take)
 
 	if cached, err := initializers.RClient.Get(initializers.Ctx, cacheKey).Result(); err == nil {
 		var cachedResp map[string]any
@@ -609,7 +643,7 @@ func GetZrOrders(c *gin.Context) {
 	}
 	reqBody, _ := json.Marshal(searchReq)
 
-	req, _ := http.NewRequest("POST", zrBaseURL+"/api/v1/parcels/search", bytes.NewBuffer(reqBody))
+	req, _ := http.NewRequest("POST", zrBaseFor(integration)+"/api/v1/parcels/search", bytes.NewBuffer(reqBody))
 	zrAuthHeaders(req, integration)
 	req.Header.Set("Content-Type", "application/json")
 
