@@ -8,6 +8,8 @@ type AbandonedLead struct {
 	ProductID        uuid.UUID `gorm:"not null" json:"productId"`
 	ProductTitle     string    `json:"productTitle"`
 	Price            float64   `json:"price"`
+	ShippingPrice    float64   `json:"shippingPrice"`
+	TotalPrice       float64   `json:"totalPrice"`
 	CombinationStr   string    `json:"combinationStr"`
 	State            string    `json:"state"`
 	City             string    `json:"city"`

@@ -21,8 +21,10 @@ type CreateAbandonedLeadInput struct {
 	ProductID        string  `json:"productId" binding:"required"`
 	ProductTitle     string  `json:"productTitle"`
 	Price            float64 `json:"price"`
+	ShippingPrice    float64 `json:"shippingPrice"`
+	TotalPrice       float64 `json:"totalPrice"`
 	CombinationStr   string  `json:"combinationStr"`
-	State            string  `json:"state"`
+	State           string  `json:"state"`
 	City             string  `json:"city"`
 	ShippingMethod   string  `json:"shippingMethod"`
 	Quantity         int     `json:"quantity"`
@@ -94,7 +96,9 @@ func CreateAbandonedLead(c *gin.Context) {
 		ProductID:        parsedProductID,
 		ProductTitle:     body.ProductTitle,
 		Price:            body.Price,
-		CombinationStr:   body.CombinationStr,
+		ShippingPrice:    body.ShippingPrice,
+		TotalPrice:       body.TotalPrice,
+		CombinationStr:  body.CombinationStr,
 		State:            body.State,
 		City:             body.City,
 		ShippingMethod:   body.ShippingMethod,

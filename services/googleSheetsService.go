@@ -103,6 +103,8 @@ var AbandonedSheetColumns = []leadCol{
 	{"variant", "Variante", func(l *models.AbandonedLead) any { return l.CombinationStr }},
 	{"quantity", "Quantité", func(l *models.AbandonedLead) any { return l.Quantity }},
 	{"price", "Prix", func(l *models.AbandonedLead) any { return l.Price }},
+	{"shipping_price", "Livraison", func(l *models.AbandonedLead) any { return l.ShippingPrice }},
+	{"total", "Total", func(l *models.AbandonedLead) any { return l.TotalPrice }},
 	{"shipping_method", "Méthode", func(l *models.AbandonedLead) any { return l.ShippingMethod }},
 }
 
