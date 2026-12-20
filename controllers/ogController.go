@@ -133,8 +133,13 @@ func OGPage(c *gin.Context) {
 	}
 
 	parts := strings.FieldsFunc(c.Param("path"), func(r rune) bool { return r == '/' })
-	out := shell
+	// crawlers need an absolute URL; the shell's "/logo.png" is relative
+	logo := strings.TrimRight(os.Getenv("CLIENT_URL"), "/") + "/logo.png"
+	out := strings.Replace(shell, `content="/logo.png"`, `content="`+logo+`"`, 1)
 	if m, ok := ogLookup(parts); ok {
+		if m.image == "" {
+			m.image = logo
+		}
 		t := html.EscapeString(ogTrunc(m.title, 90))
 		d := html.EscapeString(ogTrunc(m.desc, 200))
 		tags := `<title>` + t + `</title>` +
