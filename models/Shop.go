@@ -29,6 +29,14 @@ type Shop struct {
 	// preserve the behaviour shops had before this toggle existed.
 	AutoAssignEnabled bool `gorm:"not null;default:true" json:"autoAssignEnabled"`
 
+	// Auto-reassign: a still-"En attente" assigned order moves to another
+	// eligible confirmatrice after this many minutes (0 = off). Optionally only
+	// swept inside an Algiers-local hour window [start, end).
+	ReassignAfterMinutes  int  `gorm:"not null;default:0" json:"reassignAfterMinutes"`
+	ReassignWindowEnabled bool `gorm:"not null;default:false" json:"reassignWindowEnabled"`
+	ReassignWindowStart   int  `gorm:"not null;default:10" json:"reassignWindowStart"`
+	ReassignWindowEnd     int  `gorm:"not null;default:18" json:"reassignWindowEnd"`
+
 	// Per-shop fraud-signal toggles (services.FraudHiddenReason). Each defaults
 	// off — these are best-effort heuristics that shadow-ban real orders when
 	// wrong, so an owner opts in deliberately rather than inheriting a platform

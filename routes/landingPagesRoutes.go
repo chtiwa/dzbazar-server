@@ -18,6 +18,7 @@ func LandingPagesRoutes(router *gin.Engine) {
 			adminLandingPages.GET("/:id", middleware.RequireAuthentication, middleware.RequireShopAccess("owner", "moderator"), controllers.GetLandingPageByShop)
 
 			adminLandingPages.PATCH("/:id", middleware.RequireAuthentication, middleware.RequireShopAccess(), middleware.RequireShopPermission("landing_pages.edit"), controllers.UpdateLandingPageByShop)
+			adminLandingPages.DELETE("/bulk", middleware.RequireAuthentication, middleware.RequireShopAccess(), middleware.RequireShopPermission("landing_pages.delete"), controllers.BulkDeleteLandingPagesByShop)
 			adminLandingPages.DELETE("/:id", middleware.RequireAuthentication, middleware.RequireShopAccess(), middleware.RequireShopPermission("landing_pages.delete"), controllers.DeleteLandingPageByShop)
 		}
 	}

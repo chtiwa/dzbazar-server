@@ -24,6 +24,7 @@ func PixelsRoutes(router *gin.Engine) {
 		pixels.GET("/:id", middleware.RequireShopAccess(), middleware.RequireShopPermission("pixels.view"), controllers.IndexPixel)
 		pixels.POST("", middleware.RequireShopAccess("owner", "moderator"), controllers.CreatePixel)
 		pixels.PATCH("/:id", middleware.RequireShopAccess(), middleware.RequireShopPermission("pixels.edit"), controllers.UpdatePixel)
+		pixels.DELETE("/bulk", middleware.RequireShopAccess(), middleware.RequireShopPermission("pixels.delete"), controllers.BulkDeletePixels)
 		pixels.DELETE("/:id", middleware.RequireShopAccess(), middleware.RequireShopPermission("pixels.delete"), controllers.DeletePixel)
 	}
 }

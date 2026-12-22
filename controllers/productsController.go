@@ -2116,3 +2116,56 @@ func trackProductCacheKey(set, key string) {
 	initializers.RClient.SAdd(initializers.Ctx, set, key)
 	initializers.RClient.Expire(initializers.Ctx, set, 11*time.Minute)
 }
+
+// GetProductVariantStats ranks a product's variants (SKU combinations) by how
+// often they were ordered. Counts every real order (not hidden/abandoned/
+// deleted) so "most requested" reflects demand; delivered/lost split shows
+// which variants actually convert. Retired combos are kept — history matters.
+func GetProductVariantStats(c *gin.Context) {
+	shopID, err := uuid.Parse(c.Param("shopId"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid shop ID"})
+		return
+	}
+	productID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid product ID"})
+		return
+	}
+
+	type row struct {
+		CombinationID string  `json:"combinationId"`
+		Label         string  `json:"label"`
+		Orders        int     `json:"orders"`
+		Units         int     `json:"units"`
+		Delivered     int     `json:"delivered"`
+		Lost          int     `json:"lost"` // cancelled + returned units
+		Revenue       float64 `json:"revenue"`
+	}
+	rows := []row{}
+	err = initializers.DB.Raw(`
+		SELECT pvc.id AS combination_id,
+		       COALESCE(NULLIF(concat_ws(' / ', o1.value, o2.value, o3.value), ''), 'Default') AS label,
+		       COUNT(DISTINCT o.id) AS orders,
+		       COALESCE(SUM(oi.quantity), 0) AS units,
+		       COALESCE(SUM(oi.quantity) FILTER (WHERE o.status = 'Livré'), 0) AS delivered,
+		       COALESCE(SUM(oi.quantity) FILTER (WHERE o.status IN ('Annulé','Retour')), 0) AS lost,
+		       COALESCE(SUM(oi.quantity * oi.price), 0) AS revenue
+		FROM order_items oi
+		JOIN orders o ON o.id = oi.order_id
+		JOIN product_variant_combinations pvc ON pvc.id = oi.product_variant_combination_id
+		LEFT JOIN variant_items o1 ON o1.id = pvc.option1_id
+		LEFT JOIN variant_items o2 ON o2.id = pvc.option2_id
+		LEFT JOIN variant_items o3 ON o3.id = pvc.option3_id
+		WHERE oi.product_id = ? AND o.shop_id = ?
+		  AND oi.deleted_at IS NULL AND o.deleted_at IS NULL
+		  AND o.is_hidden = false AND o.status <> 'Abandonné'
+		GROUP BY pvc.id, o1.value, o2.value, o3.value
+		ORDER BY units DESC
+		LIMIT 50`, productID, shopID).Scan(&rows).Error
+	if err != nil {
+		RespondError(c, http.StatusInternalServerError, "Error fetching variant stats", err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": rows})
+}

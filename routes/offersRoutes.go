@@ -17,6 +17,7 @@ func OffersRoutes(router *gin.Engine) {
 		admin.PATCH("/:id", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.edit"), controllers.UpdateOffer)
 		admin.POST("/:id/publish", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.archive"), controllers.PublishOffer)
 		admin.POST("/:id/archive", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.archive"), controllers.ArchiveOffer)
+		admin.DELETE("/bulk", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.delete"), controllers.BulkDeleteOffers)
 		admin.DELETE("/:id", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.delete"), controllers.DeleteOffer)
 		admin.PUT("/:id/overrides/:landingPageId", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.edit"), controllers.UpsertOfferOverride)
 		admin.DELETE("/:id/overrides/:landingPageId", middleware.RequireShopAccess(), middleware.RequireShopPermission("offers.edit"), controllers.DeleteOfferOverride)

@@ -54,6 +54,11 @@ type UpdateShopInput struct {
 	FreeDeliveryEnabled  *bool `form:"freeDeliveryEnabled"`
 	AutoAssignEnabled   *bool `form:"autoAssignEnabled"`
 	OrderCooldownHours   *int  `form:"orderCooldownHours"`
+
+	ReassignAfterMinutes  *int  `form:"reassignAfterMinutes"`
+	ReassignWindowEnabled *bool `form:"reassignWindowEnabled"`
+	ReassignWindowStart   *int  `form:"reassignWindowStart"`
+	ReassignWindowEnd     *int  `form:"reassignWindowEnd"`
 }
 
 type MyShopResponse struct {
@@ -636,6 +641,28 @@ func UpdateShop(c *gin.Context) {
 	}
 	if input.AutoAssignEnabled != nil {
 		updateData["auto_assign_enabled"] = *input.AutoAssignEnabled
+	}
+	if input.ReassignAfterMinutes != nil {
+		m := *input.ReassignAfterMinutes
+		if m != 0 && (m < 5 || m > 1440) {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "reassignAfterMinutes must be 0 (off) or between 5 and 1440"})
+			return
+		}
+		updateData["reassign_after_minutes"] = m
+	}
+	if input.ReassignWindowEnabled != nil {
+		updateData["reassign_window_enabled"] = *input.ReassignWindowEnabled
+	}
+	if input.ReassignWindowStart != nil || input.ReassignWindowEnd != nil {
+		if input.ReassignWindowStart == nil || input.ReassignWindowEnd == nil ||
+			*input.ReassignWindowStart < 0 || *input.ReassignWindowStart > 23 ||
+			*input.ReassignWindowEnd < 1 || *input.ReassignWindowEnd > 24 ||
+			*input.ReassignWindowStart >= *input.ReassignWindowEnd {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Reassign window needs start (0-23) before end (1-24)"})
+			return
+		}
+		updateData["reassign_window_start"] = *input.ReassignWindowStart
+		updateData["reassign_window_end"] = *input.ReassignWindowEnd
 	}
 
 	if input.Slug != nil {

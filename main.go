@@ -185,6 +185,7 @@ func main() {
 	// Order side-effects (email/pixel/broadcast) run on a bounded worker
 	// pool — must start before any order can be created.
 	controllers.StartOrderEventWorkers(4)
+	go supervise("reassign-sweep", services.StartReassignSweep)
 	go supervise("meta-purchase-sweep", controllers.StartMetaPurchaseRetrySweep)
 	go supervise("sheets-export-sweep", controllers.StartSheetsExportRetrySweep)
 

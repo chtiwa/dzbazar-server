@@ -1,10 +1,12 @@
 package services
 
 import (
+	"log"
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
 	"github.com/chtiwa/dzbazar-server/models"
+	"github.com/chtiwa/dzbazar-server/utils"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -206,4 +208,106 @@ func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRa
 		}
 	}
 	return rows, nil
+}
+
+// algiers is a fixed UTC+1 zone: Algeria has no DST, and a fixed zone avoids
+// depending on tzdata being present in the container image.
+var algiers = time.FixedZone("Africa/Algiers", 3600)
+
+// ReassignStaleOrders moves orders still "En attente" past each shop's
+// reassign_after_minutes to the next eligible confirmatrice (never the current
+// one), resetting assigned_at so the clock restarts. Shops with a time window
+// are only swept while inside it, and the clock never counts time before the
+// window opened today — otherwise every overnight order would flip the moment
+// the window opens. Returns how many orders moved.
+func ReassignStaleOrders(now time.Time) (int, error) {
+	var shops []models.Shop
+	if err := initializers.DB.
+		Select("id", "reassign_after_minutes", "reassign_window_enabled", "reassign_window_start", "reassign_window_end").
+		Where("reassign_after_minutes > 0").
+		Find(&shops).Error; err != nil {
+		return 0, err
+	}
+
+	local := now.In(algiers)
+	moved := 0
+	for _, shop := range shops {
+		cutoff := now.Add(-time.Duration(shop.ReassignAfterMinutes) * time.Minute)
+		if shop.ReassignWindowEnabled {
+			h := local.Hour()
+			if h < shop.ReassignWindowStart || h >= shop.ReassignWindowEnd {
+				continue
+			}
+			open := time.Date(local.Year(), local.Month(), local.Day(), shop.ReassignWindowStart, 0, 0, 0, algiers)
+			if open.After(cutoff) {
+				cutoff = open
+			}
+		}
+
+		var orders []models.Order
+		if err := initializers.DB.Preload("Items").
+			Where("shop_id = ? AND status = ? AND is_hidden = ? AND assigned_member_id IS NOT NULL AND assigned_at < ?",
+				shop.ID, "En attente", false, cutoff).
+			Limit(200).Find(&orders).Error; err != nil {
+			return moved, err
+		}
+
+		for i := range orders {
+			o := &orders[i]
+			ids := make([]uuid.UUID, 0, len(o.Items))
+			for _, it := range o.Items {
+				ids = append(ids, it.ProductID)
+			}
+			eligible, err := EligibleConfirmatrices(initializers.DB, shop.ID, ids)
+			if err != nil {
+				return moved, err
+			}
+			others := eligible[:0]
+			for _, m := range eligible {
+				if m.ID != *o.AssignedMemberID {
+					others = append(others, m)
+				}
+			}
+			if len(others) == 0 {
+				continue
+			}
+			var cursor int64
+			if err := initializers.DB.Raw(
+				"UPDATE shops SET confirmatrice_cursor = confirmatrice_cursor + 1 WHERE id = ? RETURNING confirmatrice_cursor",
+				shop.ID).Scan(&cursor).Error; err != nil {
+				return moved, err
+			}
+			chosen := others[(cursor-1)%int64(len(others))]
+			// status guard in WHERE: skip if she confirmed between the read and now.
+			res := initializers.DB.Model(&models.Order{}).
+				Where("id = ? AND status = ? AND assigned_member_id = ?", o.ID, "En attente", *o.AssignedMemberID).
+				Updates(map[string]any{"assigned_member_id": chosen.ID, "assigned_at": now})
+			if res.Error != nil {
+				return moved, res.Error
+			}
+			if res.RowsAffected > 0 {
+				moved++
+				utils.LogAuditSystem("order.auto_reassigned", "Order", &o.ID,
+					map[string]any{"from": o.AssignedMemberID.String(), "to": chosen.ID.String()})
+			}
+		}
+	}
+	return moved, nil
+}
+
+// StartReassignSweep runs ReassignStaleOrders every minute, fleet-locked so
+// only one replica sweeps per tick.
+func StartReassignSweep() {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
+	for range ticker.C {
+		if !utils.TryAcquireTickLock("lock:reassign-sweep", 50*time.Second) {
+			continue
+		}
+		if n, err := ReassignStaleOrders(time.Now()); err != nil {
+			log.Printf("reassign sweep: %v", err)
+		} else if n > 0 {
+			log.Printf("reassign sweep: moved %d orders", n)
+		}
+	}
 }
