@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"github.com/chtiwa/dzbazar-server/utils"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -2133,6 +2134,18 @@ func GetProductVariantStats(c *gin.Context) {
 		return
 	}
 
+	// Optional inclusive date range (same convention as the dashboard).
+	dateSQL, dateArgs := "", []interface{}{}
+	if f, t := c.Query("from"), c.Query("to"); f != "" && t != "" {
+		from, e1 := utils.ParseDay(f)
+		to, e2 := utils.ParseDay(t)
+		if e1 != nil || e2 != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid date range"})
+			return
+		}
+		dateSQL, dateArgs = " AND o.created_at >= ? AND o.created_at < ?", []interface{}{from, to.Add(24 * time.Hour)}
+	}
+
 	type row struct {
 		CombinationID string  `json:"combinationId"`
 		Label         string  `json:"label"`
@@ -2159,10 +2172,10 @@ func GetProductVariantStats(c *gin.Context) {
 		LEFT JOIN variant_items o3 ON o3.id = pvc.option3_id
 		WHERE oi.product_id = ? AND o.shop_id = ?
 		  AND oi.deleted_at IS NULL AND o.deleted_at IS NULL
-		  AND o.is_hidden = false AND o.status <> 'Abandonné'
+		  AND o.is_hidden = false AND o.status <> 'Abandonné'`+dateSQL+`
 		GROUP BY pvc.id, o1.value, o2.value, o3.value
 		ORDER BY units DESC
-		LIMIT 50`, productID, shopID).Scan(&rows).Error
+		LIMIT 50`, append([]interface{}{productID, shopID}, dateArgs...)...).Scan(&rows).Error
 	if err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching variant stats", err)
 		return
