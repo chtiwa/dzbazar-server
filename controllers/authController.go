@@ -155,6 +155,16 @@ func SignUp(c *gin.Context) {
 	}
 	body.Email = normalizeEmail(body.Email)
 
+	var existing int64
+	initializers.DB.Model(&models.User{}).Where("email = ?", body.Email).Count(&existing)
+	if existing > 0 {
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"message": "An account with this email already exists",
+		})
+		return
+	}
+
 	hash, err := bcrypt.GenerateFromPassword([]byte(body.Password), 10)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{

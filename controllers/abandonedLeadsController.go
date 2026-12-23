@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/chtiwa/dzbazar-server/dto"
 	"github.com/chtiwa/dzbazar-server/initializers"
 	"github.com/chtiwa/dzbazar-server/models"
 	"github.com/chtiwa/dzbazar-server/realtime"
@@ -282,14 +283,44 @@ func UpdateAbandonedLeadStatus(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid status"})
 		return
 	}
-	res := initializers.DB.Model(&models.AbandonedLead{}).Where("id = ? AND shop_id = ?", leadID, shopID).Update("status", body.Status)
-	if res.Error != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to update lead"})
-		return
-	}
-	if res.RowsAffected == 0 {
+	var lead models.AbandonedLead
+	if err := initializers.DB.Select("id", "status").First(&lead, "id = ? AND shop_id = ?", leadID, shopID).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Lead not found"})
 		return
 	}
+	if err := initializers.DB.Model(&models.AbandonedLead{}).Where("id = ? AND shop_id = ?", leadID, shopID).Update("status", body.Status).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to update lead"})
+		return
+	}
+	if lead.Status != body.Status {
+		utils.LogAudit(c, "abandoned_lead.status_changed", "AbandonedLead", &leadID, map[string]string{
+			"from": lead.Status,
+			"to":   body.Status,
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "message": "Lead updated"})
+}
+
+// GetAbandonedLeadStatusHistory lists who changed a lead's status and when.
+func GetAbandonedLeadStatusHistory(c *gin.Context) {
+	shopID, err := uuid.Parse(c.Param("shopId"))
+	leadID, err2 := uuid.Parse(c.Param("id"))
+	if err != nil || err2 != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Invalid ID"})
+		return
+	}
+	var count int64
+	initializers.DB.Model(&models.AbandonedLead{}).Where("id = ? AND shop_id = ?", leadID, shopID).Count(&count)
+	if count == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"success": false, "message": "Lead not found"})
+		return
+	}
+	var logs []models.AuditLog
+	if err := initializers.DB.
+		Where("target_type = ? AND target_id = ? AND action = ?", "AbandonedLead", leadID, "abandoned_lead.status_changed").
+		Order("created_at DESC").Find(&logs).Error; err != nil {
+		RespondError(c, http.StatusInternalServerError, "Failed to fetch lead status history", err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": dto.ToOrderStatusLogs(logs)})
 }
