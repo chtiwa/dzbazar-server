@@ -14,8 +14,10 @@ import (
 // EligibleConfirmatrices returns the confirmation-role shop members scoped to
 // at least one of productIDs (union, not intersection — an order touching
 // several products is eligible for anyone covering any one of them). A
-// member with no confirmatrice_products rows is never eligible: scope is an
-// allow-list, not a wildcard. A member with active=false (out sick, on
+// member with NO confirmatrice_products rows covers every product (a freshly
+// added confirmatrice must receive orders before an owner scopes her — the old
+// "no rows = never eligible" silently left every order unassigned); once any
+// rows exist, scope is an allow-list. A member with active=false (out sick, on
 // leave) is skipped even if otherwise scoped — she stays in the round-robin
 // pool the moment she's flipped back on, nothing else to reconfigure.
 func EligibleConfirmatrices(tx *gorm.DB, shopID uuid.UUID, productIDs []uuid.UUID) ([]models.ShopMember, error) {
@@ -25,8 +27,8 @@ func EligibleConfirmatrices(tx *gorm.DB, shopID uuid.UUID, productIDs []uuid.UUI
 	}
 	err := tx.
 		Distinct("shop_members.*").
-		Joins("JOIN confirmatrice_products cp ON cp.shop_member_id = shop_members.id").
-		Where("shop_members.shop_id = ? AND shop_members.role = ? AND shop_members.active = ? AND cp.product_id IN ?", shopID, "confirmation", true, productIDs).
+		Joins("LEFT JOIN confirmatrice_products cp ON cp.shop_member_id = shop_members.id").
+		Where("shop_members.shop_id = ? AND shop_members.role = ? AND shop_members.active = ? AND (cp.product_id IN ? OR cp.shop_member_id IS NULL)", shopID, "confirmation", true, productIDs).
 		Order("shop_members.id ASC").
 		Find(&members).Error
 	return members, err
