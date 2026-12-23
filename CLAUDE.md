@@ -60,6 +60,9 @@ A `User` can belong to multiple `Shop`s via `ShopMember` (with a `role`: `owner`
 - `Shop` → `Pixel` (Facebook/TikTok conversion tracking pixels)
 - `Shop` → `Bureau` (one stopdesk desk name per wilaya, seeded at shop creation from the `wilayas` table exactly like `DeliveryRate`, and backfilled for pre-existing shops by `00036_bureaux_table.sql`. Not carrier-linked — the carrier is chosen later at ship time, so one list serves all of them. `Client.StopdeskPoint` stays a plain string with no FK, so deleting a bureau never touches past orders)
 
+### Confirmatrice auto-assign eligibility
+`services.EligibleConfirmatrices` (used by `AutoAssignOrder` and the stale-order `ReassignStaleOrders` sweep) picks active `confirmation` members whose `confirmatrice_products` scope covers an order's products. A member with **no scope rows covers every product**; once any rows exist it's an allow-list. History: it used to be an inner `JOIN`, so a newly added confirmatrice (no rows) was never eligible and orders silently stayed unassigned (fixed 2026-12-23, `f181c08`; verified by build only, not against real orders). If auto-assign "does nothing", check in order: `shops.auto_assign_enabled`, `shop_members.active`, role = `confirmation`, scope rows, and that the order isn't `is_hidden` (hidden orders are skipped).
+
 ### Product variant update constraint
 When updating variants/combinations on a product, the order matters:
 1. Null out `option1_id/2/3` on existing combinations first (FK to `variant_items`)
