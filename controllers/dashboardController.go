@@ -68,6 +68,10 @@ type DashboardData struct {
 	ResolvedDelivered    int64   `json:"resolvedDeliveredOrders"`
 	StuckInTransit       int64   `json:"stuckInTransit"`
 	ResolvedDeliveryRate float64 `json:"resolvedDeliveryRate"`
+	// RealCostFactor = 1 / (confirmation × delivery) over paid-ad orders only
+	// (Facebook/TikTok). Organic orders cost no ad spend, so they are excluded.
+	// 0 = not computable (no ad orders yet, or platform=organic).
+	RealCostFactor float64 `json:"realCostFactor"`
 }
 
 // deliveryRateMaturityBuffer: a shipment needs time to actually arrive before
@@ -88,6 +92,9 @@ func platformScope(platform string) func(*gorm.DB) *gorm.DB {
 		return q
 	}
 }
+
+// isAdOrderSQL: paid-ad orders only (organic/manual = empty or 'organic' source).
+const isAdOrderSQL = "(COALESCE(conversion_source, '') NOT IN ('', 'organic'))"
 
 func dashboardCacheKey(shopID uuid.UUID) string {
 	return fmt.Sprintf("dashboard:orders:%s", shopID)
@@ -242,6 +249,10 @@ func GetOrdersDashboard(c *gin.Context) {
 		ResolvedDelivered   int64
 		ConfirmedOrders     int64
 		ResolvedOrders      int64
+		AdConfirmed         int64
+		AdResolved          int64
+		AdResolvedShipped   int64
+		AdResolvedDelivered int64
 	}
 	revQ := db.Table("orders").Where("shop_id = ? AND deleted_at IS NULL AND is_hidden = false AND status <> 'Abandonné'", shopID)
 	if hasDateFilter {
@@ -315,8 +326,12 @@ func GetOrdersDashboard(c *gin.Context) {
 			COUNT(*) FILTER (WHERE status IN ('Livré', 'Retour')%[5]s) AS resolved_shipped,
 			COUNT(*) FILTER (WHERE status = 'Livré'%[5]s) AS resolved_delivered,
 			COUNT(*) FILTER (WHERE %[4]s) AS confirmed_orders,
-			COUNT(*) FILTER (WHERE status <> 'En attente' OR %[4]s) AS resolved_orders
-		`, deliveredExpr, netExpr, deliveryRateMaturityBuffer, wasEverConfirmed, carrier, itemProduct)
+			COUNT(*) FILTER (WHERE status <> 'En attente' OR %[4]s) AS resolved_orders,
+			COUNT(*) FILTER (WHERE %[4]s AND %[7]s) AS ad_confirmed,
+			COUNT(*) FILTER (WHERE (status <> 'En attente' OR %[4]s) AND %[7]s) AS ad_resolved,
+			COUNT(*) FILTER (WHERE status IN ('Livré', 'Retour')%[5]s AND %[7]s) AS ad_resolved_shipped,
+			COUNT(*) FILTER (WHERE status = 'Livré'%[5]s AND %[7]s) AS ad_resolved_delivered
+		`, deliveredExpr, netExpr, deliveryRateMaturityBuffer, wasEverConfirmed, carrier, itemProduct, isAdOrderSQL)
 
 	if err := revQ.Select(revSelect).Scan(&rev).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching revenue stats", err)
@@ -370,6 +385,13 @@ func GetOrdersDashboard(c *gin.Context) {
 		resolvedDeliveryRate = float64(rev.ResolvedDelivered) * 100.0 / float64(rev.ResolvedShipped)
 	}
 	stuckInTransit := rev.MaturedShipped - rev.MaturedResolved
+
+	realCostFactor := 0.0
+	if rev.AdResolved > 0 && rev.AdResolvedShipped > 0 && rev.AdConfirmed > 0 && rev.AdResolvedDelivered > 0 {
+		adConf := float64(rev.AdConfirmed) / float64(rev.AdResolved)
+		adDeliv := float64(rev.AdResolvedDelivered) / float64(rev.AdResolvedShipped)
+		realCostFactor = 1 / (adConf * adDeliv)
+	}
 
 	statusStats := []StatusStat{}
 	statusQ := db.Table("orders").Where("shop_id = ? AND deleted_at IS NULL AND is_hidden = false AND status <> 'Abandonné'", shopID)
@@ -432,6 +454,7 @@ func GetOrdersDashboard(c *gin.Context) {
 		ResolvedDelivered:        rev.ResolvedDelivered,
 		StuckInTransit:           stuckInTransit,
 		ResolvedDeliveryRate:     resolvedDeliveryRate,
+		RealCostFactor:           realCostFactor,
 	}
 
 	// Store in cache — failure is non-fatal; skip for date-filtered or product/carrier-scoped requests
