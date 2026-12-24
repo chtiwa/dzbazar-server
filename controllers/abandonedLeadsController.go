@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/dto"
@@ -179,13 +180,43 @@ func GetAbandonedLeadsByShopID(c *gin.Context) {
 	}
 
 	dateFrom := c.Query("dateFrom")
+	dateTo := c.Query("dateTo")
+	status := c.Query("status")
+	platform := c.Query("platform")
+	search := strings.TrimSpace(c.Query("search"))
 
 	baseQuery := initializers.DB.Model(&models.AbandonedLead{}).Where("shop_id = ?", shopID)
 
+	// A start date with no end date means "that single day only" (same as orders).
+	if dateTo == "" {
+		dateTo = dateFrom
+	}
 	if dateFrom != "" {
 		if parsed, err := utils.ParseDay(dateFrom); err == nil {
 			baseQuery = baseQuery.Where("created_at >= ?", parsed)
 		}
+	}
+	if dateTo != "" {
+		if parsed, err := utils.ParseDay(dateTo); err == nil {
+			baseQuery = baseQuery.Where("created_at < ?", parsed.AddDate(0, 0, 1))
+		}
+	}
+
+	if status != "" && status != "Tous" {
+		baseQuery = baseQuery.Where("status IN ?", strings.Split(status, ","))
+	}
+
+	// "organic" also covers the empty string, same as the orders list.
+	switch platform {
+	case "organic":
+		baseQuery = baseQuery.Where("COALESCE(conversion_source, '') = '' OR conversion_source = ?", platform)
+	case "facebook", "tiktok":
+		baseQuery = baseQuery.Where("conversion_source = ?", platform)
+	}
+
+	if search != "" {
+		like := "%" + search + "%"
+		baseQuery = baseQuery.Where("(full_name ILIKE ? OR phone_number LIKE ?)", like, like)
 	}
 
 	var totalRows int64
