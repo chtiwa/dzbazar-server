@@ -53,6 +53,17 @@ type RecordPageVisitInput struct {
 	VisitorID string `json:"visitorId" binding:"required"`
 	PageType  string `json:"pageType" binding:"required"`
 	EntityID  string `json:"entityId" binding:"required"`
+	Source    string `json:"source"`
+}
+
+// visitSource keeps only known ad sources. Anything else (older storefront
+// builds send nothing) is stored as NULL = unknown.
+func visitSource(s string) *string {
+	switch s {
+	case "facebook", "tiktok", "organic":
+		return &s
+	}
+	return nil
 }
 
 // RecordPageVisit — public storefront beacon for a product page or landing
@@ -90,10 +101,11 @@ func RecordPageVisit(c *gin.Context) {
 	}
 
 	if err := initializers.DB.Exec(`
-		INSERT INTO page_visits (id, shop_id, page_type, entity_id, day, visitor_id, created_at)
-		VALUES (uuid_generate_v4(), ?, ?, ?, CURRENT_DATE, ?, NOW())
-		ON CONFLICT (shop_id, page_type, entity_id, day, visitor_id) DO NOTHING
-	`, shopID, body.PageType, entityID, visitorID).Error; err != nil {
+		INSERT INTO page_visits (id, shop_id, page_type, entity_id, day, visitor_id, created_at, source)
+		VALUES (uuid_generate_v4(), ?, ?, ?, CURRENT_DATE, ?, NOW(), ?)
+		ON CONFLICT (shop_id, page_type, entity_id, day, visitor_id) DO UPDATE SET source = EXCLUDED.source
+		WHERE EXCLUDED.source IN ('facebook', 'tiktok') OR page_visits.source IS NULL
+	`, shopID, body.PageType, entityID, visitorID, visitSource(body.Source)).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "Failed to record visit"})
 		return
 	}

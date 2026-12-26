@@ -43,6 +43,7 @@ type CreateOrderInput struct {
 	FBp                string   `json:"fbp"`
 	TTclid             string   `json:"ttclid"`
 	TTp                string   `json:"ttp"`
+	models.AdAttribution
 	// The customer's browser URL at checkout (window.location.href),
 	// forwarded as event_source_url/page.url on the Meta/TikTok CAPI Purchase
 	// sends (see orderEvents.go) instead of a hardcoded domain literal.
@@ -854,6 +855,7 @@ func CreateOrderByShopID(c *gin.Context) {
 				if (body.ConversionSource == "" || body.ConversionSource == "organic") && (lead.FBclid != "" || lead.FBc != "") {
 					body.ConversionSource = "facebook"
 				}
+				body.AdAttribution = lead.AdAttribution
 				clientIP, clientUserAgent = lead.ClientIP, lead.ClientUserAgent
 			}
 		}
@@ -880,6 +882,7 @@ func CreateOrderByShopID(c *gin.Context) {
 			TTclid:           body.TTclid,
 			TTp:              body.TTp,
 			ConversionSource: body.ConversionSource,
+			AdAttribution:    body.AdAttribution.Clean(),
 			PageURL:          body.PageURL,
 			LandingPageID:    landingPageID,
 			IsHidden:         containsCussword || fraudHiddenReason != "",

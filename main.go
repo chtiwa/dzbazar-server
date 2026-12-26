@@ -178,6 +178,7 @@ func main() {
 	routes.AbandonedLeadsRoutes(router)
 	routes.NotificationsRoutes(router)
 	routes.ConfirmatricesRoutes(router)
+	routes.CampaignsRoutes(router)
 	routes.HelpChatRoutes(router)
 	routes.SuperAdminRoutes(router)
 	routes.WebSocketRoutes(router)

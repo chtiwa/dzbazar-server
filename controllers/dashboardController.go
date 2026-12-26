@@ -289,21 +289,6 @@ func GetOrdersDashboard(c *gin.Context) {
 		netExpr = "(total_price - COALESCE(shipping_price, 0)) * " + share
 	}
 
-	// "was ever confirmed" per the order.status_changed audit trail — same
-	// definition as confirmationRatesByProductIDs in productsController.go, not
-	// the current order.status (which would miss orders that moved past Confirmé).
-	// status IN (...) catches carrier-shipped orders: Osen/ZR/Leopard write
-	// status = 'Expedié' directly (bypass LogAudit) when shipping, and a
-	// shipped/delivered/returned order was necessarily confirmed first even
-	// with no audit row. EXISTS alone missed all of those.
-	const wasEverConfirmed = `(
-			orders.status IN ('Confirmé', 'Expedié', 'Livré', 'Retour') OR EXISTS (
-				SELECT 1 FROM audit_logs al
-				WHERE al.target_type = 'Order' AND al.target_id = orders.id
-					AND al.action = 'order.status_changed' AND al.metadata::json->>'to' = 'Confirmé'
-			)
-		)`
-
 	// %[1]s..: carrier is ANDed into every delivery-side filter, never into the
 	// confirmation/pending ones.
 	// Units sold on delivered orders (an order can hold several items); scoped to the
@@ -513,6 +498,21 @@ func GetPagePerformance(c *gin.Context) {
 	if hasDateFilter {
 		viewsQ = viewsQ.Where("page_visits.day >= ? AND page_visits.day < ?", fromTime, toTime)
 	}
+	// With a source filter, views and orders must cover the same period: visits
+	// have a source only since migration 00077, so older orders are left out.
+	platform := ""
+	if v := visitSource(c.Query("platform")); v != nil {
+		platform = *v
+		viewsQ = viewsQ.Where("page_visits.source = ?", platform)
+	}
+	sinceSourced := func(q *gorm.DB) *gorm.DB {
+		if platform == "" {
+			return q
+		}
+		return q.Scopes(platformScope(platform)).Where(
+			"orders.created_at >= (SELECT MIN(day) FROM page_visits WHERE shop_id = ? AND page_type = ? AND entity_id = ? AND source IS NOT NULL)",
+			shopID, pageType, entityID)
+	}
 	var views int64
 	if err := viewsQ.Select("COUNT(DISTINCT page_visits.visitor_id)").Row().Scan(&views); err != nil {
 		RespondError(c, http.StatusInternalServerError, "Failed to count views", err)
@@ -528,7 +528,7 @@ func GetPagePerformance(c *gin.Context) {
 		if hasDateFilter {
 			ordersQ = ordersQ.Where("orders.created_at >= ? AND orders.created_at < ?", fromTime, toTime)
 		}
-		if err := ordersQ.Select("COUNT(DISTINCT order_items.order_id)").Row().Scan(&orders); err != nil {
+		if err := ordersQ.Scopes(sinceSourced).Select("COUNT(DISTINCT order_items.order_id)").Row().Scan(&orders); err != nil {
 			RespondError(c, http.StatusInternalServerError, "Failed to count orders", err)
 			return
 		}
@@ -539,7 +539,7 @@ func GetPagePerformance(c *gin.Context) {
 		if hasDateFilter {
 			ordersQ = ordersQ.Where("orders.created_at >= ? AND orders.created_at < ?", fromTime, toTime)
 		}
-		if err := ordersQ.Select("COUNT(*)").Row().Scan(&orders); err != nil {
+		if err := ordersQ.Scopes(sinceSourced).Select("COUNT(*)").Row().Scan(&orders); err != nil {
 			RespondError(c, http.StatusInternalServerError, "Failed to count orders", err)
 			return
 		}
@@ -626,6 +626,21 @@ func GetOrdersByHour(c *gin.Context) {
 
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": byHour})
 }
+
+// "was ever confirmed" per the order.status_changed audit trail — same
+// definition as confirmationRatesByProductIDs in productsController.go, not
+// the current order.status (which would miss orders that moved past Confirmé).
+// status IN (...) catches carrier-shipped orders: Osen/ZR/Leopard write
+// status = 'Expedié' directly (bypass LogAudit) when shipping, and a
+// shipped/delivered/returned order was necessarily confirmed first even
+// with no audit row. EXISTS alone missed all of those.
+const wasEverConfirmed = `(
+		orders.status IN ('Confirmé', 'Expedié', 'Livré', 'Retour') OR EXISTS (
+			SELECT 1 FROM audit_logs al
+			WHERE al.target_type = 'Order' AND al.target_id = orders.id
+				AND al.action = 'order.status_changed' AND al.metadata::json->>'to' = 'Confirmé'
+		)
+	)`
 
 type WilayaDeliveryRateStat struct {
 	Wilaya            string  `json:"wilaya"`

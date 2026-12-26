@@ -36,6 +36,7 @@ type CreateAbandonedLeadInput struct {
 	FBp              string  `json:"fbp"`
 	FBc              string  `json:"fbc"`
 	ConversionSource string  `json:"conversionSource"`
+	models.AdAttribution
 }
 
 const abandonedLeadWindow = 1 * time.Hour
@@ -111,6 +112,7 @@ func CreateAbandonedLead(c *gin.Context) {
 		FBp:              body.FBp,
 		FBc:              body.FBc,
 		ConversionSource: body.ConversionSource,
+		AdAttribution:    body.AdAttribution.Clean(),
 		ClientIP:         c.ClientIP(),
 		ClientUserAgent:  c.Request.UserAgent(),
 	}

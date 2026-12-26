@@ -44,6 +44,7 @@ type Order struct {
 	TTclid           string `json:"ttclid"`
 	TTp              string `json:"ttp"`
 	ConversionSource string `json:"conversionSource"`
+	AdAttribution
 	// Staff converted this order from an abandoned lead.
 	FromAbandoned bool `gorm:"not null;default:false" json:"fromAbandoned"`
 	IsShipped        bool   `gorm:"default:false" json:"isShipped"`
