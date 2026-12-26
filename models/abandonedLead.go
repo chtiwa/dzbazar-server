@@ -21,5 +21,8 @@ type AbandonedLead struct {
 	FBp              string    `json:"fbp"`
 	FBc              string    `json:"fbc"`
 	ConversionSource string    `json:"conversionSource"`
+	// Customer's, replayed into Meta CAPI when staff convert the lead.
+	ClientIP        string `json:"-"`
+	ClientUserAgent string `json:"-"`
 	Status           string    `gorm:"not null;default:new" json:"status"`
 }

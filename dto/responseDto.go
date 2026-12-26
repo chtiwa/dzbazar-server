@@ -223,6 +223,7 @@ type OrderResponse struct {
 	TTclid           string `json:"ttclid"`
 	TTp              string `json:"ttp"`
 	ConversionSource string `json:"conversionSource"`
+	FromAbandoned    bool   `json:"fromAbandoned"`
 	IsShipped        bool   `json:"isShipped"`
 
 	LandingPageID *uuid.UUID `json:"landingPageId"`
@@ -279,6 +280,7 @@ func ToOrderResponse(o models.Order) OrderResponse {
 		TTclid:               o.TTclid,
 		TTp:                  o.TTp,
 		ConversionSource:     o.ConversionSource,
+		FromAbandoned:        o.FromAbandoned,
 		IsShipped:            o.IsShipped,
 		LandingPageID:        o.LandingPageID,
 		IsHidden:             o.IsHidden,

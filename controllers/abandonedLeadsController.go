@@ -111,6 +111,8 @@ func CreateAbandonedLead(c *gin.Context) {
 		FBp:              body.FBp,
 		FBc:              body.FBc,
 		ConversionSource: body.ConversionSource,
+		ClientIP:         c.ClientIP(),
+		ClientUserAgent:  c.Request.UserAgent(),
 	}
 
 	if repeat {

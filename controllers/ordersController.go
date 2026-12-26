@@ -32,6 +32,8 @@ type CreateOrderInput struct {
 	// anonymous checkout — total there always stays server-calculated.
 	OverrideTotalPrice *float64 `json:"overrideTotalPrice"`
 	Note               string   `json:"note"`
+	// Staff-only: the abandoned lead being converted. Attribution is copied from it.
+	AbandonedLeadID    string   `json:"abandonedLeadId"`
 	Ouvrable           bool     `json:"ouvrable"`
 	Fragile            bool     `json:"fragile"`
 	Essayable          bool     `json:"essayable"`
@@ -387,6 +389,12 @@ var errInsufficientStock = errors.New("insufficient stock for combination")
 // problem, not a server fault -> 409, never 500.
 var errCheckoutConflict = errors.New("checkout conflict")
 
+// Staff must not get the shopper's silent success: the admin would delete the
+// abandoned lead it was converting while no order was saved.
+func respondClientBanned(c *gin.Context) {
+	c.JSON(http.StatusConflict, gin.H{"success": false, "code": "CLIENT_BANNED", "message": "This client is banned. Unban them before creating an order."})
+}
+
 func CreateOrderByShopID(c *gin.Context) {
 	start := time.Now()
 	defer func() {
@@ -522,6 +530,10 @@ func CreateOrderByShopID(c *gin.Context) {
 
 		if isBanned {
 			fmt.Println("CreateOrderByShopID: dropped order, banned platform client:", parsedShopID, banPlatform, banClientID)
+			if isStaffOrder {
+				respondClientBanned(c)
+				return
+			}
 			c.JSON(http.StatusOK, gin.H{
 				"success": true,
 				"message": "Order received successfully",
@@ -538,6 +550,10 @@ func CreateOrderByShopID(c *gin.Context) {
 		Where("phone_number = ? AND shop_id = ?", body.Client.PhoneNumber, parsedShopID).
 		First(&banCheckClient).Error == nil && banCheckClient.Banned {
 		fmt.Println("CreateOrderByShopID: dropped order, banned client phone:", parsedShopID, body.Client.PhoneNumber)
+		if isStaffOrder {
+			respondClientBanned(c)
+			return
+		}
 		c.JSON(http.StatusOK, gin.H{
 			"success": true,
 			"message": "Order received successfully",
@@ -821,7 +837,25 @@ func CreateOrderByShopID(c *gin.Context) {
 			}
 		}
 
+		// Converted lead: the order keeps the customer's ad attribution, not the
+		// staff browser's. Applied after the ban checks above on purpose.
+		fromAbandoned := false
+		if leadID, parseErr := uuid.Parse(body.AbandonedLeadID); parseErr == nil && isStaffOrder {
+			var lead models.AbandonedLead
+			res := tx.Unscoped().Where("id = ? AND shop_id = ?", leadID, parsedShopID).Limit(1).Find(&lead)
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected > 0 {
+				fromAbandoned = true
+				body.ConversionSource = lead.ConversionSource
+				body.FBclid, body.FBc, body.FBp = lead.FBclid, lead.FBc, lead.FBp
+				clientIP, clientUserAgent = lead.ClientIP, lead.ClientUserAgent
+			}
+		}
+
 		order = models.Order{
+			FromAbandoned:  fromAbandoned,
 			ShopID:         parsedShopID,
 			ClientID:       client.ID,
 			State:          client.State,
