@@ -7,6 +7,8 @@ type AdAttribution struct {
 	UtmCampaign string `json:"utmCampaign"`
 	UtmContent  string `json:"utmContent"` // ad name
 	CampaignID  string `json:"campaignId"`
+	UtmTerm     string `json:"utmTerm"` // ad set (TikTok: ad group) name
+	AdsetID     string `json:"adsetId"`
 	AdID        string `json:"adId"`
 }
 
@@ -18,5 +20,8 @@ func (a AdAttribution) Clean() AdAttribution {
 		}
 		return s
 	}
-	return AdAttribution{cut(a.UtmCampaign), cut(a.UtmContent), cut(a.CampaignID), cut(a.AdID)}
+	return AdAttribution{
+		UtmCampaign: cut(a.UtmCampaign), UtmContent: cut(a.UtmContent), CampaignID: cut(a.CampaignID),
+		UtmTerm: cut(a.UtmTerm), AdsetID: cut(a.AdsetID), AdID: cut(a.AdID),
+	}
 }

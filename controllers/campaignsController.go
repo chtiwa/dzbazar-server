@@ -13,6 +13,8 @@ type CampaignAdStat struct {
 	Platform   string `json:"platform"`
 	CampaignID string `json:"campaignId"`
 	Campaign   string `json:"campaign"`
+	AdsetID    string `json:"adsetId"`
+	Adset      string `json:"adset"`
 	AdID       string `json:"adId"`
 	Ad         string `json:"ad"`
 	Orders     int64  `json:"orders"`
@@ -21,7 +23,7 @@ type CampaignAdStat struct {
 	Returned   int64  `json:"returned"`
 }
 
-// GetCampaignStats returns one row per (platform, campaign, ad). Ad orders with
+// GetCampaignStats returns one row per (platform, campaign, ad set, ad). Ad orders with
 // no campaign data come back with empty campaignId/campaign. Rates are computed
 // by the client so campaign totals can be summed from the rows.
 func GetCampaignStats(c *gin.Context) {
@@ -47,13 +49,15 @@ func GetCampaignStats(c *gin.Context) {
 			orders.conversion_source AS platform,
 			COALESCE(NULLIF(campaign_id, ''), utm_campaign) AS campaign_id,
 			(array_agg(utm_campaign ORDER BY created_at DESC))[1] AS campaign,
+			COALESCE(NULLIF(adset_id, ''), utm_term) AS adset_id,
+			(array_agg(utm_term ORDER BY created_at DESC))[1] AS adset,
 			COALESCE(NULLIF(ad_id, ''), utm_content) AS ad_id,
 			(array_agg(utm_content ORDER BY created_at DESC))[1] AS ad,
 			COUNT(*) AS orders,
 			COUNT(*) FILTER (WHERE ` + wasEverConfirmed + `) AS confirmed,
 			COUNT(*) FILTER (WHERE status = 'Livré') AS delivered,
 			COUNT(*) FILTER (WHERE status = 'Retour') AS returned
-		`).Group("1, 2, 4").Order("orders DESC").Scan(&rows).Error
+		`).Group("1, 2, 4, 6").Order("orders DESC").Scan(&rows).Error
 	if err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching campaign stats", err)
 		return
