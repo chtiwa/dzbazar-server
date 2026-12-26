@@ -842,7 +842,7 @@ func CreateOrderByShopID(c *gin.Context) {
 		fromAbandoned := false
 		if leadID, parseErr := uuid.Parse(body.AbandonedLeadID); parseErr == nil && isStaffOrder {
 			var lead models.AbandonedLead
-			res := tx.Unscoped().Where("id = ? AND shop_id = ?", leadID, parsedShopID).Limit(1).Find(&lead)
+			res := tx.Where("id = ? AND shop_id = ?", leadID, parsedShopID).Limit(1).Find(&lead)
 			if res.Error != nil {
 				return res.Error
 			}
@@ -850,6 +850,10 @@ func CreateOrderByShopID(c *gin.Context) {
 				fromAbandoned = true
 				body.ConversionSource = lead.ConversionSource
 				body.FBclid, body.FBc, body.FBp = lead.FBclid, lead.FBc, lead.FBp
+				// A click id proves an ad click (fbp alone does not: set on any visit).
+				if (body.ConversionSource == "" || body.ConversionSource == "organic") && (lead.FBclid != "" || lead.FBc != "") {
+					body.ConversionSource = "facebook"
+				}
 				clientIP, clientUserAgent = lead.ClientIP, lead.ClientUserAgent
 			}
 		}
