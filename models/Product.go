@@ -81,5 +81,8 @@ type LandingPageImage struct {
 	BaseModel
 	LandingPageID uuid.UUID `gorm:"not null" json:"landingPageID"`
 	URL           string    `gorm:"not null" json:"url"`
-	OrderIndex    int       `gorm:"not null;default:0" json:"orderIndex"`
+	// Prompt that generated the image, "" for uploads. Dashboard only: the
+	// public storefront DTO copies ID and URL.
+	Prompt     string `gorm:"not null;default:''" json:"prompt"`
+	OrderIndex int    `gorm:"not null;default:0" json:"orderIndex"`
 }

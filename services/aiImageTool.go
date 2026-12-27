@@ -118,18 +118,18 @@ func ModerateImagePrompt(prompt string) error {
 	return parseModerationVerdict(text)
 }
 
-// GenerateToolImage generates one image from a free-text prompt and an
-// optional reference photo. The reference bytes are used for exactly one
-// outbound call and never persisted.
-func GenerateToolImage(prompt string, ref *ReferenceImage, model AIImageModel) ([]byte, error) {
-	content := []aiContentPart{{Type: "text", Text: prompt}}
-	if ref != nil {
-		content = append(content, aiContentPart{
+// GenerateToolImage generates one image from a prompt and optional reference
+// photos, returning the bytes and their mime type. aspectRatio "" lets the
+// model choose. Reference bytes are used for one outbound call, never stored.
+func GenerateToolImage(prompt string, refs []ReferenceImage, aspectRatio string, model AIImageModel) ([]byte, string, error) {
+	in := imageGenReq{Model: string(model), Prompt: prompt, AspectRatio: aspectRatio}
+	for _, ref := range refs {
+		in.InputReferences = append(in.InputReferences, aiContentPart{
 			Type:     "image_url",
 			ImageURL: &aiContentImage{URL: fmt.Sprintf("data:%s;base64,%s", ref.MimeType, base64.StdEncoding.EncodeToString(ref.Bytes))},
 		})
 	}
-	return callImageGen(content, string(model))
+	return callImageGen(in)
 }
 
 // RecordAiImageToolUsage logs one successful generation. Only successful

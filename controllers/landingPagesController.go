@@ -214,9 +214,15 @@ func CreateLandingPageByShop(c *gin.Context) {
 		return
 	}
 
+	prompts := c.PostFormArray("prompts") // aligned with "images"
 	for i := range uploadedImages {
 		uploadedImages[i].LandingPageID = landingPage.ID
 		uploadedImages[i].OrderIndex = i
+		if i < len(prompts) {
+			if r := []rune(prompts[i]); len(r) <= services.MaxImagePromptRunes {
+				uploadedImages[i].Prompt = prompts[i]
+			}
+		}
 	}
 
 	if len(uploadedImages) > 0 {
@@ -358,7 +364,7 @@ func GetLandingPageByShop(c *gin.Context) {
 	val, err := initializers.RClient.Get(initializers.Ctx, cacheKey).Result()
 	if err == nil {
 		var cachedResponse models.LandingPage
-		if unmarshalErr := json.Unmarshal([]byte(val), &cachedResponse); unmarshalErr == nil {
+		if unmarshalErr := json.Unmarshal([]byte(val), &cachedResponse); unmarshalErr == nil && cachedResponse.ShopID == shopID {
 			c.JSON(http.StatusOK, gin.H{
 				"success": true,
 				"message": "Landing page retrieved successfully (from cache)",
