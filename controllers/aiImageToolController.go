@@ -24,6 +24,8 @@ const (
 
 	// Super-admin kill switch for AI landing pages, off since migration 00080.
 	flagAILanding = "ai_landing_enabled"
+	// Same for the standalone image tool, off since migration 00081.
+	flagAIImageTool = "ai_image_tool_enabled"
 )
 
 func currentUserID(c *gin.Context) *uuid.UUID {
@@ -76,7 +78,11 @@ func GenerateAIImage(c *gin.Context) {
 		return
 	}
 
-	if aspectRatio != "" && !services.IsFeatureEnabled(flagAILanding) {
+	flag := flagAIImageTool
+	if aspectRatio != "" {
+		flag = flagAILanding
+	}
+	if !services.IsFeatureEnabled(flag) {
 		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "This feature is currently disabled", "code": "FEATURE_DISABLED"})
 		return
 	}
