@@ -246,8 +246,8 @@ func CreatePixel(c *gin.Context) {
 		return
 	}
 
-	// New pixels always start inactive — admin activates explicitly via the
-	// Activate action, which is the only path that flips is_active to true.
+	// New pixels start active and replace the previous one (one active per
+	// shop + platform, same rule as UpdatePixel).
 	pixel := models.Pixel{
 		ShopID:         shopID,
 		Platform:       platform,
@@ -255,11 +255,18 @@ func CreatePixel(c *gin.Context) {
 		PixelID:        pixelID,
 		HasAccessToken: accessToken != "",
 		AccessToken:    encryptedAccessToken,
-		IsActive:       false,
+		IsActive:       true,
 		CapiSendOn:     capiSendOn,
 	}
 
-	if err := initializers.DB.Create(&pixel).Error; err != nil {
+	if err := initializers.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.Pixel{}).
+			Where("shop_id = ? AND platform = ?", shopID, platform).
+			Update("is_active", false).Error; err != nil {
+			return err
+		}
+		return tx.Create(&pixel).Error
+	}); err != nil {
 		RespondError(c, http.StatusConflict, "Failed to create pixel. It may already exist for this shop.", err)
 		return
 	}
