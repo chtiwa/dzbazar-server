@@ -21,6 +21,9 @@ import (
 const (
 	maxRefImageBytes = 10 << 20 // 10 MB
 	maxRefImages     = 3        // the smallest per-model limit we offer
+
+	// Super-admin kill switch for AI landing pages, off since migration 00080.
+	flagAILanding = "ai_landing_enabled"
 )
 
 func currentUserID(c *gin.Context) *uuid.UUID {
@@ -70,6 +73,11 @@ func GenerateAIImage(c *gin.Context) {
 	aspectRatio := c.PostForm("aspectRatio")
 	if aspectRatio != "" && aspectRatio != "9:16" {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid aspect ratio"})
+		return
+	}
+
+	if aspectRatio != "" && !services.IsFeatureEnabled(flagAILanding) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "This feature is currently disabled", "code": "FEATURE_DISABLED"})
 		return
 	}
 
@@ -160,6 +168,10 @@ func GenerateAIImage(c *gin.Context) {
 // requested slot from the product's own data. Not billed: a cheap text call,
 // rate limited, and only for plans that still have AI credits.
 func GenerateLandingPrompts(c *gin.Context) {
+	if !services.IsFeatureEnabled(flagAILanding) {
+		c.JSON(http.StatusForbidden, gin.H{"success": false, "message": "This feature is currently disabled", "code": "FEATURE_DISABLED"})
+		return
+	}
 	shopID, err := uuid.Parse(c.Param("shopId"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid shop ID"})

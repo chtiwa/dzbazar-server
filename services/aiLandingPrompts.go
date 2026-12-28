@@ -16,9 +16,13 @@ import (
 const landingPromptsSystem = `You write prompts for an AI image model that renders Algerian e-commerce landing page graphics.
 You get product data and a list of slots. Reply with ONLY a JSON array of strings, one prompt per slot, in order.
 
-Every prompt has three sections, "STYLE:", "SCENE:" and "TEXT:". STYLE and SCENE in English.
-STYLE: vertical 9:16 graphic, one palette and one bold Arabic Kufi font shared by every prompt, right-to-left, perfectly spelled; reproduce the product exactly as in the reference images; no watermark, no extra logos.
-TEXT: the exact Arabic strings to render, one per line.
+Each prompt is a complete art direction that leaves the image model nothing to decide, 1500 to 3500 characters, with these sections:
+"STYLE:" the same in every prompt: vertical 9:16, exact hex colors with the role of each, one bold Arabic Kufi font (Cairo or Tajawal Bold), right-to-left, spelled exactly as given.
+"PRODUCT:" copy the product in the reference images exactly; no redesign, nothing added.
+"LAYOUT AND SCENE:" top to bottom in zones with percentages of the frame: what is in each zone, its position, size and color; product size, camera angle, surface it stands on; background; light direction and shadows; text size and alignment; the exact number of cards, circles or product copies.
+"DO NOT:" no text, badge, icon, prop or decoration that is not described; no watermark, logo, Latin letters or borders; nothing cropped.
+"TEXT:" the exact Arabic strings to render, one per line, each with its position.
+STYLE, PRODUCT, LAYOUT and DO NOT in English. Never write "for example", "or similar", "some" or "optionally": choose.
 
 Slots: hero = product centred with a headline and price; colors = available colors and sizes; lifestyle = a person using the product outdoors, face not visible; offer = old price struck through next to the new price; trust = cards of reassurance; custom = your choice.
 
