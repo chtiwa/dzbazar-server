@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type OrderStatus string
@@ -109,6 +110,11 @@ type Order struct {
 	// UpdatedAt, which bumps on every unrelated change).
 	// Wilaya at order time (clients.state is overwritten by repeat orders).
 	State string `gorm:"not null;default:''" json:"-"`
+	// Rest of the delivery address, frozen for the same reason. Read it through
+	// order.Client: AfterFind copies it there.
+	StateCode     string `gorm:"not null;default:''" json:"-"`
+	City          string `gorm:"not null;default:''" json:"-"`
+	StopdeskPoint string `gorm:"not null;default:''" json:"-"`
 
 	ShippedAt    *time.Time                `json:"shippedAt"`
 	ShippedViaID *uuid.UUID                `gorm:"type:uuid" json:"shippedViaId"`
@@ -125,6 +131,16 @@ type Order struct {
 
 	// THE FIX: One Order has Many Items
 	Items []OrderItem `gorm:"foreignKey:OrderID;constraint:OnDelete:CASCADE" json:"items"`
+}
+
+// AfterFind makes a preloaded Client show this order's address, not the one from
+// the customer's latest order. Runs after Preload. Empty StateCode = no snapshot.
+func (o *Order) AfterFind(*gorm.DB) error {
+	if o.StateCode != "" {
+		o.Client.State, o.Client.StateCode = o.State, o.StateCode
+		o.Client.City, o.Client.StopdeskPoint = o.City, o.StopdeskPoint
+	}
+	return nil
 }
 
 // 2. The Contents of the Box

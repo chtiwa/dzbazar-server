@@ -865,6 +865,9 @@ func CreateOrderByShopID(c *gin.Context) {
 			ShopID:         parsedShopID,
 			ClientID:       client.ID,
 			State:          client.State,
+			StateCode:      client.StateCode,
+			City:           client.City,
+			StopdeskPoint:  client.StopdeskPoint,
 			ShippingMethod: body.ShippingMethod,
 			ShippingPrice:  shippingPrice,
 			TotalPrice:     calculatedTotalPrice,
@@ -1143,7 +1146,12 @@ func UpdateOrderByShopID(c *gin.Context) {
 				}).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&models.Order{}).Where("id = ?", order.ID).Update("state", body.Client.State).Error; err != nil {
+			if err := tx.Model(&models.Order{}).Where("id = ?", order.ID).Updates(map[string]any{
+				"state":          body.Client.State,
+				"state_code":     body.Client.StateCode,
+				"city":           body.Client.City,
+				"stopdesk_point": body.Client.StopdeskPoint,
+			}).Error; err != nil {
 				return err
 			}
 		}
