@@ -149,21 +149,21 @@ type ConfirmatriceRate struct {
 	Total         int64     `json:"total"`
 	Confirmed     int64     `json:"confirmed"`
 	Delivered     int64     `json:"delivered"`
+	Returned      int64     `json:"returned"`
 	Rate          *float64  `json:"rate"`
 	DeliveredRate *float64  `json:"deliveredRate"`
 }
 
-// ConfirmationRates returns the "taux de confirmation" report: per shop member
-// (all roles), how many orders this member acted upon (as the audit-log actor on
-// any status-change), excluding still-pending "En attente". Confirms are read
-// from audit_logs where metadata->>'to' = 'Confirmé'; delivered is the current
-// orders.status = 'Livré' of confirmed orders (carrier syncs bypass LogAudit,
-// so we read live status, not the audit trail — same pattern as deliveryRate
-// in productsController.go).
+// ConfirmationRates returns the per shop member (all roles) report over the
+// orders this member acted upon (audit-log actor on any status change). Both
+// rates are the *resolved* ones, same definitions as the dashboard:
+//   - Rate          = confirmed / resolved (left "En attente", or was confirmed)
+//   - DeliveredRate = Livré / (Livré + Retour) among the orders they confirmed
+// Delivered/returned read the live orders.status: carrier syncs bypass LogAudit.
 func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRate, error) {
 	// Shop/date scope lives in the orders JOIN's ON clause (not WHERE) so a
 	// member with zero touched orders still gets a row via the LEFT JOINs.
-	ordersJoin := "LEFT JOIN orders o ON o.id = al.target_id AND o.shop_id = ? AND o.deleted_at IS NULL"
+	ordersJoin := "LEFT JOIN orders o ON o.id = al.target_id AND o.shop_id = ? AND o.deleted_at IS NULL AND o.is_hidden = false AND o.status <> 'Abandonné'"
 	ordersArgs := []any{shopID}
 	if from != nil {
 		ordersJoin += " AND o.created_at >= ?"
@@ -183,9 +183,10 @@ func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRa
 		Joins(ordersJoin, ordersArgs...).
 		Where("sm.shop_id = ?", shopID).
 		Select(`sm.id AS member_id, sm.role AS role, u.first_name, u.last_name, u.email,
-			COUNT(DISTINCT o.id) FILTER (WHERE o.status <> 'En attente') AS total,
-			COUNT(DISTINCT o.id) FILTER (WHERE o.status <> 'En attente' AND al.metadata::json->>'to' = 'Confirmé') AS confirmed,
-			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé' AND o.status = 'Livré') AS delivered`).
+			COUNT(DISTINCT o.id) FILTER (WHERE o.status <> 'En attente' OR al.metadata::json->>'to' = 'Confirmé') AS total,
+			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé') AS confirmed,
+			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé' AND o.status = 'Livré') AS delivered,
+			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé' AND o.status = 'Retour') AS returned`).
 		Group("sm.id, sm.role, u.first_name, u.last_name, u.email").
 		Order("confirmed DESC").
 		Scan(&rows).Error
@@ -198,14 +199,8 @@ func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRa
 			rate := float64(rows[i].Confirmed) * 100 / float64(rows[i].Total)
 			rows[i].Rate = &rate
 		}
-		if rows[i].Confirmed > 0 {
-			// ponytail: same recency bias as dashboardController's deliveryRate
-			// (a just-confirmed/shipped order can't be Livré yet), but here
-			// Confirmed — not Shipped — is the denominator, and it's also the
-			// displayed "confirmed" column and the Rate denominator. Gating it
-			// on shipped_at would desync the on-screen counts from the rate.
-			// Upgrade only if merchants report this number looking off.
-			dr := float64(rows[i].Delivered) * 100 / float64(rows[i].Confirmed)
+		if done := rows[i].Delivered + rows[i].Returned; done > 0 {
+			dr := float64(rows[i].Delivered) * 100 / float64(done)
 			rows[i].DeliveredRate = &dr
 		}
 	}
