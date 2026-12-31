@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
@@ -80,14 +81,38 @@ type DashboardData struct {
 // wrongly tanking the rate. See dashboardController deliveryRate comment.
 const deliveryRateMaturityBuffer = "3 days"
 
-// platformScope filters by ad-source; "organic" also matches empty (manual orders). Unknown value = no filter.
-func platformScope(platform string) func(*gorm.DB) *gorm.DB {
+// Source buckets for the platform filter. Exclusive, and matching the order
+// label (dto.socialApp): the in-app browser wins over the click id, except TikTok.
+const (
+	sourceSQL   = "COALESCE(conversion_source, '')"
+	igAppSQL    = "COALESCE(client_user_agent, '') LIKE '%Instagram%'"
+	fbAppSQL    = `(COALESCE(client_user_agent, '') LIKE '%FBAN%' OR COALESCE(client_user_agent, '') LIKE '%FBAV%' OR COALESCE(client_user_agent, '') LIKE '%FB\_IAB%')`
+	notTiktokQL = sourceSQL + " <> 'tiktok'"
+)
+
+var platformSQL = map[string]string{
+	"tiktok":    sourceSQL + " = 'tiktok'",
+	"instagram": notTiktokQL + " AND " + igAppSQL,
+	"facebook":  notTiktokQL + " AND NOT " + igAppSQL + " AND (" + sourceSQL + " = 'facebook' OR " + fbAppSQL + ")",
+	"organic":   sourceSQL + " IN ('', 'organic') AND NOT " + igAppSQL + " AND NOT " + fbAppSQL,
+}
+
+// platformCondition turns a comma-separated selection into one OR condition.
+// "" (nothing or only unknown values) = no filter.
+func platformCondition(platforms string) string {
+	var conds []string
+	for _, p := range strings.Split(platforms, ",") {
+		if cond, ok := platformSQL[p]; ok {
+			conds = append(conds, "("+cond+")")
+		}
+	}
+	return strings.Join(conds, " OR ")
+}
+
+func platformScope(platforms string) func(*gorm.DB) *gorm.DB {
 	return func(q *gorm.DB) *gorm.DB {
-		switch platform {
-		case "organic":
-			return q.Where("(COALESCE(conversion_source, '') = '' OR conversion_source = 'organic')")
-		case "facebook", "tiktok":
-			return q.Where("conversion_source = ?", platform)
+		if cond := platformCondition(platforms); cond != "" {
+			return q.Where("(" + cond + ")")
 		}
 		return q
 	}
@@ -500,16 +525,20 @@ func GetPagePerformance(c *gin.Context) {
 	}
 	// With a source filter, views and orders must cover the same period: visits
 	// have a source only since migration 00077, so older orders are left out.
-	platform := ""
-	if v := visitSource(c.Query("platform")); v != nil {
-		platform = *v
-		viewsQ = viewsQ.Where("page_visits.source = ?", platform)
+	var sources []string
+	for _, p := range strings.Split(c.Query("platform"), ",") {
+		if v := visitSource(p); v != nil {
+			sources = append(sources, *v)
+		}
+	}
+	if len(sources) > 0 {
+		viewsQ = viewsQ.Where("page_visits.source IN ?", sources)
 	}
 	sinceSourced := func(q *gorm.DB) *gorm.DB {
-		if platform == "" {
+		if len(sources) == 0 {
 			return q
 		}
-		return q.Scopes(platformScope(platform)).Where(
+		return q.Where("COALESCE(NULLIF(conversion_source, ''), 'organic') IN ?", sources).Where(
 			"orders.created_at >= (SELECT MIN(day) FROM page_visits WHERE shop_id = ? AND page_type = ? AND entity_id = ? AND source IS NOT NULL)",
 			shopID, pageType, entityID)
 	}

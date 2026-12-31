@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"strings"
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/models"
@@ -223,6 +224,8 @@ type OrderResponse struct {
 	TTclid           string `json:"ttclid"`
 	TTp              string `json:"ttp"`
 	ConversionSource string `json:"conversionSource"`
+	// "instagram" | "facebook" | "" — which app's in-app browser placed the order.
+	SocialApp        string `json:"socialApp,omitempty"`
 	FromAbandoned    bool   `json:"fromAbandoned"`
 	IsShipped        bool   `json:"isShipped"`
 
@@ -280,6 +283,7 @@ func ToOrderResponse(o models.Order) OrderResponse {
 		TTclid:               o.TTclid,
 		TTp:                  o.TTp,
 		ConversionSource:     o.ConversionSource,
+		SocialApp:            socialApp(o.ConversionSource, o.ClientUserAgent),
 		FromAbandoned:        o.FromAbandoned,
 		IsShipped:            o.IsShipped,
 		LandingPageID:        o.LandingPageID,
@@ -300,6 +304,21 @@ func ToOrderResponse(o models.Order) OrderResponse {
 		CreatedAt:            o.CreatedAt,
 		UpdatedAt:            o.UpdatedAt,
 	}
+}
+
+// socialApp reads the Meta in-app browser from a user agent. An external
+// browser leaves no trace, so "" means unknown, not "neither". Instagram is
+// checked first: its UA can carry FB tokens too.
+func socialApp(source, ua string) string {
+	switch {
+	case source == "tiktok":
+		return ""
+	case strings.Contains(ua, "Instagram"):
+		return "instagram"
+	case strings.Contains(ua, "FBAN"), strings.Contains(ua, "FBAV"), strings.Contains(ua, "FB_IAB"):
+		return "facebook"
+	}
+	return ""
 }
 
 // ToOrderResponses maps ToOrderResponse over a slice, for list endpoints.

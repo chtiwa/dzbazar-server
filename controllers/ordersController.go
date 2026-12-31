@@ -245,15 +245,7 @@ func GetOrdersByShopID(c *gin.Context) {
 		}
 	}
 
-	// "organic" also covers the empty string — manually-created (admin
-	// panel) orders never set ConversionSource, and the UI already renders
-	// that the same as "organic" (see getSourceIcon).
-	switch platform {
-	case "organic":
-		baseQuery = baseQuery.Where("COALESCE(orders.conversion_source, '') = '' OR orders.conversion_source = ?", platform)
-	case "facebook", "tiktok":
-		baseQuery = baseQuery.Where("orders.conversion_source = ?", platform)
-	}
+	baseQuery = baseQuery.Scopes(platformScope(platform))
 
 	if deliveryCompanyID != "" {
 		if parsedDeliveryCompanyID, err := uuid.Parse(deliveryCompanyID); err == nil {
