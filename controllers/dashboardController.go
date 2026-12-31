@@ -329,13 +329,12 @@ func GetOrdersDashboard(c *gin.Context) {
 		netExpr = "(total_price - " + feeExpr + ") * " + share
 	}
 
-	// Everything that left the shop: manual-shipping shops only move the status and
-	// never set is_shipped.
-	const dispatched = "(is_shipped = true OR status IN ('Expedié', 'Livré', 'Retour'))"
+	// Currently in transit: same status as pending revenue, so the three cards agree.
+	const dispatched = "status = 'Expedié'"
 
 	// %[1]s..: carrier is ANDed into every delivery-side filter, never into the
 	// confirmation/pending ones.
-	// Units on delivered/dispatched orders (an order can hold several items); scoped to the
+	// Units on delivered/in-transit orders (an order can hold several items); scoped to the
 	// filtered product when one is selected. productID is a parsed uuid — safe literal.
 	itemProduct := ""
 	if hasProduct {
