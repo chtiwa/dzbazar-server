@@ -30,7 +30,7 @@ import (
 const (
 	osenSyncInterval  = 15 * time.Minute
 	osenSyncPageSize  = 100
-	osenSyncMaxPages  = 5
+	osenSyncMaxPages  = 50 // 5 covered only 500 parcels; loop stops once nothing is pending
 	osenShippedStatus = "Expedié"
 	osenSyncLockKey   = "lock:tick:osen_sync"
 )
@@ -38,6 +38,9 @@ const (
 type osenOrderListItem struct {
 	TrackingID string `json:"trackingId"`
 	Status     string `json:"status"`
+	Pricing    struct {
+		TotalPrice float64 `json:"totalPrice"` // fee Osen charges us
+	} `json:"pricing"`
 }
 
 type osenOrdersListResp struct {
@@ -99,7 +102,9 @@ func syncShopOsenOrders(shopID uuid.UUID) {
 
 	var orders []models.Order
 	if err := initializers.DB.
-		Where("shop_id = ? AND is_shipped = ? AND status = ? AND tracking_number <> ''", shopID, true, osenShippedStatus).
+		// skip parcels shipped with another courier: Osen never returns them, so they
+		// would force a read of its whole history on every run.
+		Where("shop_id = ? AND is_shipped = ? AND status = ? AND tracking_number <> '' AND (shipped_via_id = ? OR shipped_via_id IS NULL)", shopID, true, osenShippedStatus, integration.AvailableDeliveryCompanyID).
 		Find(&orders).Error; err != nil || len(orders) == 0 {
 		return
 	}
@@ -134,11 +139,14 @@ func syncShopOsenOrders(shopID uuid.UUID) {
 			return
 		}
 
+		var matched []osenOrderListItem
 		for _, osenOrder := range listResp.Data {
 			order, ok := pending[osenOrder.TrackingID]
 			if !ok {
 				continue
 			}
+
+			matched = append(matched, osenOrder)
 
 			newStatus := mapOsenStatusToLocal(osenOrder.Status)
 			if newStatus != "" {
@@ -168,6 +176,7 @@ func syncShopOsenOrders(shopID uuid.UUID) {
 
 			delete(pending, osenOrder.TrackingID)
 		}
+		saveOsenFees(shopID, matched)
 
 		if len(listResp.Data) < osenSyncPageSize {
 			return

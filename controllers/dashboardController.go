@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chtiwa/dzbazar-server/initializers"
+	"github.com/chtiwa/dzbazar-server/models"
 	"github.com/chtiwa/dzbazar-server/services"
 	"github.com/chtiwa/dzbazar-server/utils"
 	"github.com/gin-gonic/gin"
@@ -299,7 +300,17 @@ func GetOrdersDashboard(c *gin.Context) {
 		carrier = fmt.Sprintf(" AND shipped_via_id = '%s'", deliveryCompanyID.String())
 	}
 	deliveredExpr := "total_price"
-	netExpr := "total_price - COALESCE(shipping_price, 0)"
+	// What leaves the order total before it's the merchant's money.
+	feeExpr := "COALESCE(shipping_price, 0)"
+	var shop models.Shop
+	if err := db.Select("courier_pricing_enabled").First(&shop, "id = ?", shopID).Error; err != nil {
+		RespondError(c, http.StatusInternalServerError, "Error fetching shop", err)
+		return
+	}
+	if shop.CourierPricingEnabled {
+		feeExpr = courierFeeExpr
+	}
+	netExpr := "total_price - " + feeExpr
 	if hasProduct {
 		// productID is a parsed uuid.UUID — .String() can only ever emit hex and
 		// dashes, so interpolating it as a literal cannot inject. Done as a literal
@@ -311,7 +322,7 @@ func GetOrdersDashboard(c *gin.Context) {
 		)
 		// ponytail: an all-free-items multi-product order credits its full total to each product (share=1); use a per-line count ratio if it ever matters.
 		deliveredExpr = "total_price * " + share
-		netExpr = "(total_price - COALESCE(shipping_price, 0)) * " + share
+		netExpr = "(total_price - " + feeExpr + ") * " + share
 	}
 
 	// %[1]s..: carrier is ANDed into every delivery-side filter, never into the

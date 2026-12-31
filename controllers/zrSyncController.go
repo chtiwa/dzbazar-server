@@ -27,7 +27,7 @@ import (
 
 const (
 	zrSyncInterval  = 15 * time.Minute
-	zrSyncPageSize  = 100
+	zrSyncPageSize  = 1000 // the API maximum; 5 pages of 100 missed older parcels
 	zrSyncMaxPages  = 5
 	zrShippedStatus = "Expedié"
 	zrSyncLockKey   = "lock:tick:zr_sync"
@@ -38,6 +38,7 @@ type zrParcelListItem struct {
 	State      struct {
 		Name string `json:"name"`
 	} `json:"state"`
+	DeliveryPrice float64 `json:"deliveryPrice"` // fee ZR charges us
 }
 
 // zrParcelsListResp mirrors the same {items, totalCount, ...} pagination
@@ -119,7 +120,7 @@ func syncShopOrders(shopID uuid.UUID, find func(uuid.UUID) (*models.DeliveryComp
 		pending[orders[i].ID.String()] = &orders[i]
 	}
 
-	httpClient := &http.Client{Timeout: 15 * time.Second}
+	httpClient := &http.Client{Timeout: 40 * time.Second}
 
 	for page := 1; page <= zrSyncMaxPages && len(pending) > 0; page++ {
 		// Confirmed live: omit optional search fields entirely — sending them
@@ -151,11 +152,14 @@ func syncShopOrders(shopID uuid.UUID, find func(uuid.UUID) (*models.DeliveryComp
 			return
 		}
 
+		var matched []zrParcelListItem
 		for _, parcel := range listResp.Items {
 			order, ok := pending[parcel.ExternalID]
 			if !ok {
 				continue
 			}
+
+			matched = append(matched, parcel)
 
 			newStatus := mapZrStatusToLocal(parcel.State.Name)
 			if newStatus == "" {
@@ -188,6 +192,7 @@ func syncShopOrders(shopID uuid.UUID, find func(uuid.UUID) (*models.DeliveryComp
 
 			delete(pending, parcel.ExternalID)
 		}
+		saveZrFees(shopID, matched)
 
 		if len(listResp.Items) < zrSyncPageSize {
 			return

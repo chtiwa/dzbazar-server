@@ -52,6 +52,7 @@ type UpdateShopInput struct {
 	BanFacebookIDEnabled *bool `form:"banFacebookIdEnabled"`
 	BanTiktokIDEnabled   *bool `form:"banTiktokIdEnabled"`
 	FreeDeliveryEnabled  *bool `form:"freeDeliveryEnabled"`
+	CourierPricingEnabled  *bool `form:"courierPricingEnabled"`
 	AutoAssignEnabled   *bool `form:"autoAssignEnabled"`
 	OrderCooldownHours   *int  `form:"orderCooldownHours"`
 
@@ -631,6 +632,9 @@ func UpdateShop(c *gin.Context) {
 	if input.FreeDeliveryEnabled != nil {
 		updateData["free_delivery_enabled"] = *input.FreeDeliveryEnabled
 	}
+	if input.CourierPricingEnabled != nil {
+		updateData["courier_pricing_enabled"] = *input.CourierPricingEnabled
+	}
 	if input.OrderCooldownHours != nil {
 		h := *input.OrderCooldownHours
 		if h < 0 || h > 720 {
@@ -752,6 +756,8 @@ func UpdateShop(c *gin.Context) {
 		}
 	}
 
+	// Read before Updates(), which writes the new values back into shop.
+	wasCourierPricing := shop.CourierPricingEnabled
 	err = initializers.DB.Transaction(func(tx *gorm.DB) error {
 		if len(updateData) > 0 {
 			if err := tx.Model(&shop).Updates(updateData).Error; err != nil {
@@ -792,6 +798,13 @@ func UpdateShop(c *gin.Context) {
 
 	if input.FreeDeliveryEnabled != nil {
 		invalidateDeliveryRatesCache(shopID)
+	}
+	if input.CourierPricingEnabled != nil {
+		InvalidateDashboardCache(shopID)
+		// Only on the off -> on switch; the settings form resends every field.
+		if *input.CourierPricingEnabled && !wasCourierPricing {
+			go backfillCourierFees(shopID)
+		}
 	}
 	// Public product pages are cached under products:slug:<slug>:..., tracked
 	// in the shop's index set; drop them so the old slug can't serve stale
