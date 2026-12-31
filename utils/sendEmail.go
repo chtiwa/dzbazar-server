@@ -24,6 +24,27 @@ type OrderEmailItem struct {
 	LineTotal   float64
 }
 
+// orderEmailSubject reads shop, product, customer. Phone + timestamp stay at the
+// end so Gmail never threads two orders together.
+func orderEmailSubject(shopName string, items []OrderEmailItem, fullName, phoneNumber string, unix int64) string {
+	var names []string
+	seen := map[string]bool{}
+	for _, item := range items {
+		if item.ProductName != "" && !seen[item.ProductName] {
+			seen[item.ProductName] = true
+			names = append(names, item.ProductName)
+		}
+	}
+	product := "Commande"
+	if len(names) > 0 {
+		product = names[0]
+		if len(names) > 1 {
+			product = fmt.Sprintf("%s +%d", product, len(names)-1)
+		}
+	}
+	return fmt.Sprintf("%s – %s – %s – %s – %d", shopName, product, fullName, phoneNumber, unix)
+}
+
 func SendOrderEmail(
 	shopName string,
 	recipients []string,
@@ -80,17 +101,17 @@ func SendOrderEmail(
 	<div class="container">
 		<div class="header">Nouvelle Commande Reçue (%s)</div>
 		<div class="order-details">
-		<p><strong>Nom:</strong> %s</p>
-		<p><strong>Téléphone:</strong> %s</p>
-		<p><strong>Wilaya:</strong> %s</p>
-		<p><strong>Commune:</strong> %s</p>
-		<p><strong>Plateforme:</strong> %s</p>
 		<table>
 			<thead>
 			<tr><th>Produit</th><th>Variant</th><th>Qté</th><th>Prix unitaire</th><th>Total</th></tr>
 			</thead>
 			<tbody>%s</tbody>
 		</table>
+		<p><strong>Nom:</strong> %s</p>
+		<p><strong>Téléphone:</strong> %s</p>
+		<p><strong>Wilaya:</strong> %s</p>
+		<p><strong>Commune:</strong> %s</p>
+		<p><strong>Plateforme:</strong> %s</p>
 		<p><strong>Méthode de livraison:</strong> %s</p>
 		<p><strong>Frais de livraison:</strong> %.2f DA</p>
 		<p><strong>Prix total:</strong> %.2f DA</p>
@@ -102,14 +123,14 @@ func SendOrderEmail(
 	</body>
 	</html>`,
 		shopName, shopName,
-		fullName, phoneNumber, state, city, platform, itemsRows.String(), shippingMethod, shippingPrice, totalPrice,
+		itemsRows.String(), fullName, phoneNumber, state, city, platform, shippingMethod, shippingPrice, totalPrice,
 		shopName)
 
 	// Build the email request
 	params := &resend.SendEmailRequest{
 		From:    "DZ Bazar <contact@dzbazar.online>",
 		To:      recipients,
-		Subject: fmt.Sprintf("Nouvelle Commande – %s – %s – %s – %d", shopName, fullName, phoneNumber, time.Now().Unix()),
+		Subject: orderEmailSubject(shopName, items, fullName, phoneNumber, time.Now().Unix()),
 		Html:    htmlContent,
 		Headers: map[string]string{
 			"Message-ID": fmt.Sprintf("<%d-%s@dzbazar>", time.Now().UnixNano(), uuid.New().String()),
