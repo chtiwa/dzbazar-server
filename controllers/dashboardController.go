@@ -35,25 +35,27 @@ type WilayaStat struct {
 }
 
 type DashboardData struct {
-	Daily             []TimeCount  `json:"daily"`
-	Weekly            []TimeCount  `json:"weekly"`
-	Monthly           []TimeCount  `json:"monthly"`
-	StatusStats       []StatusStat `json:"statusStats"`
-	TotalOrders       int64        `json:"totalOrders"`
-	WilayaStats       []WilayaStat `json:"wilayaStats"`
-	DeliveredRevenue  float64      `json:"deliveredRevenue"`
-	PendingRevenue    float64      `json:"pendingRevenue"`
-	DeliveredOrders   int64        `json:"deliveredOrders"`
-	DeliveredProducts int64        `json:"deliveredProducts"`
-	ReturnedOrders    int64        `json:"returnedOrders"`
-	AvgOrderValue     float64      `json:"avgOrderValue"`
-	ShippedOrders     int64        `json:"shippedOrders"`
-	DeliveryRate      float64      `json:"deliveryRate"`
-	MaturedShipped    int64        `json:"maturedShipped"`
-	MaturedDelivered  int64        `json:"maturedDelivered"`
-	MaturingOrders    int64        `json:"maturingOrders"`
-	ConfirmedOrders   int64        `json:"confirmedOrders"`
-	ConfirmationRate  float64      `json:"confirmationRate"`
+	Daily              []TimeCount  `json:"daily"`
+	Weekly             []TimeCount  `json:"weekly"`
+	Monthly            []TimeCount  `json:"monthly"`
+	StatusStats        []StatusStat `json:"statusStats"`
+	TotalOrders        int64        `json:"totalOrders"`
+	WilayaStats        []WilayaStat `json:"wilayaStats"`
+	DeliveredRevenue   float64      `json:"deliveredRevenue"`
+	PendingRevenue     float64      `json:"pendingRevenue"`
+	DeliveredOrders    int64        `json:"deliveredOrders"`
+	DeliveredProducts  int64        `json:"deliveredProducts"`
+	ReturnedOrders     int64        `json:"returnedOrders"`
+	AvgOrderValue      float64      `json:"avgOrderValue"`
+	ShippedOrders      int64        `json:"shippedOrders"`
+	DispatchedOrders   int64        `json:"dispatchedOrders"`
+	DispatchedProducts int64        `json:"dispatchedProducts"`
+	DeliveryRate       float64      `json:"deliveryRate"`
+	MaturedShipped     int64        `json:"maturedShipped"`
+	MaturedDelivered   int64        `json:"maturedDelivered"`
+	MaturingOrders     int64        `json:"maturingOrders"`
+	ConfirmedOrders    int64        `json:"confirmedOrders"`
+	ConfirmationRate   float64      `json:"confirmationRate"`
 	// Resolved = left "En attente" limbo (same definition as confirmatrices.go).
 	// Narrows the denominator to orders that were actually worked, so it isn't
 	// dragged down by orders nobody has called yet.
@@ -268,6 +270,8 @@ func GetOrdersDashboard(c *gin.Context) {
 		DeliveredProducts   int64
 		ReturnedOrders      int64
 		ShippedOrders       int64
+		DispatchedOrders    int64
+		DispatchedProducts  int64
 		MaturedShipped      int64
 		MaturedDelivered    int64
 		MaturedResolved     int64
@@ -325,9 +329,13 @@ func GetOrdersDashboard(c *gin.Context) {
 		netExpr = "(total_price - " + feeExpr + ") * " + share
 	}
 
+	// Everything that left the shop: manual-shipping shops only move the status and
+	// never set is_shipped.
+	const dispatched = "(is_shipped = true OR status IN ('Expedié', 'Livré', 'Retour'))"
+
 	// %[1]s..: carrier is ANDed into every delivery-side filter, never into the
 	// confirmation/pending ones.
-	// Units sold on delivered orders (an order can hold several items); scoped to the
+	// Units on delivered/dispatched orders (an order can hold several items); scoped to the
 	// filtered product when one is selected. productID is a parsed uuid — safe literal.
 	itemProduct := ""
 	if hasProduct {
@@ -341,6 +349,8 @@ func GetOrdersDashboard(c *gin.Context) {
 				COALESCE(SUM(CASE WHEN status = 'Livré'%[5]s THEN (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi WHERE oi.order_id = orders.id AND oi.deleted_at IS NULL%[6]s) END), 0) AS delivered_products,
 				COUNT(*) FILTER (WHERE status = 'Retour'%[5]s) AS returned_orders,
 			COUNT(*) FILTER (WHERE is_shipped = true%[5]s) AS shipped_orders,
+			COUNT(*) FILTER (WHERE %[8]s%[5]s) AS dispatched_orders,
+			COALESCE(SUM(CASE WHEN %[8]s%[5]s THEN (SELECT COALESCE(SUM(oi.quantity), 0) FROM order_items oi WHERE oi.order_id = orders.id AND oi.deleted_at IS NULL%[6]s) END), 0) AS dispatched_products,
 			COUNT(*) FILTER (WHERE ((is_shipped = true AND shipped_at <= now() - interval '%[3]s') OR status IN ('Livré', 'Retour'))%[5]s) AS matured_shipped,
 			COUNT(*) FILTER (WHERE status = 'Livré'%[5]s) AS matured_delivered,
 			COUNT(*) FILTER (WHERE status IN ('Livré', 'Retour')%[5]s) AS matured_resolved,
@@ -352,7 +362,7 @@ func GetOrdersDashboard(c *gin.Context) {
 			COUNT(*) FILTER (WHERE (status <> 'En attente' OR %[4]s) AND %[7]s) AS ad_resolved,
 			COUNT(*) FILTER (WHERE status IN ('Livré', 'Retour')%[5]s AND %[7]s) AS ad_resolved_shipped,
 			COUNT(*) FILTER (WHERE status = 'Livré'%[5]s AND %[7]s) AS ad_resolved_delivered
-		`, deliveredExpr, netExpr, deliveryRateMaturityBuffer, wasEverConfirmed, carrier, itemProduct, isAdOrderSQL)
+		`, deliveredExpr, netExpr, deliveryRateMaturityBuffer, wasEverConfirmed, carrier, itemProduct, isAdOrderSQL, dispatched)
 
 	if err := revQ.Select(revSelect).Scan(&rev).Error; err != nil {
 		RespondError(c, http.StatusInternalServerError, "Error fetching revenue stats", err)
@@ -463,6 +473,8 @@ func GetOrdersDashboard(c *gin.Context) {
 		ReturnedOrders:           rev.ReturnedOrders,
 		AvgOrderValue:            avgOrderValue,
 		ShippedOrders:            rev.ShippedOrders,
+		DispatchedOrders:         rev.DispatchedOrders,
+		DispatchedProducts:       rev.DispatchedProducts,
 		DeliveryRate:             deliveryRate,
 		MaturedShipped:           rev.MaturedShipped,
 		MaturedDelivered:         rev.MaturedDelivered,
