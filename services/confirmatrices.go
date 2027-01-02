@@ -152,6 +152,9 @@ type ConfirmatriceRate struct {
 	Returned      int64     `json:"returned"`
 	Rate          *float64  `json:"rate"`
 	DeliveredRate *float64  `json:"deliveredRate"`
+
+	UserID            uuid.UUID `json:"-"`
+	AvgConfirmSeconds *float64  `json:"avgConfirmSeconds" gorm:"-"`
 }
 
 // ConfirmationRates returns the per shop member (all roles) report over the
@@ -182,19 +185,27 @@ func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRa
 		Joins("LEFT JOIN audit_logs al ON al.actor_id = sm.user_id AND al.target_type = 'Order' AND al.action = 'order.status_changed'").
 		Joins(ordersJoin, ordersArgs...).
 		Where("sm.shop_id = ?", shopID).
-		Select(`sm.id AS member_id, sm.role AS role, u.first_name, u.last_name, u.email,
+		Select(`sm.id AS member_id, sm.user_id, sm.role AS role, u.first_name, u.last_name, u.email,
 			COUNT(DISTINCT o.id) FILTER (WHERE o.status <> 'En attente' OR al.metadata::json->>'to' = 'Confirmé') AS total,
 			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé') AS confirmed,
 			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé' AND o.status = 'Livré') AS delivered,
 			COUNT(DISTINCT o.id) FILTER (WHERE al.metadata::json->>'to' = 'Confirmé' AND o.status = 'Retour') AS returned`).
-		Group("sm.id, sm.role, u.first_name, u.last_name, u.email").
+		Group("sm.id, sm.user_id, sm.role, u.first_name, u.last_name, u.email").
 		Order("confirmed DESC").
 		Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 
+	avg, err := avgConfirmSeconds(shopID, from, to)
+	if err != nil {
+		return nil, err
+	}
+
 	for i := range rows {
+		if secs, ok := avg[rows[i].UserID]; ok {
+			rows[i].AvgConfirmSeconds = &secs
+		}
 		if rows[i].Total > 0 {
 			rate := float64(rows[i].Confirmed) * 100 / float64(rows[i].Total)
 			rows[i].Rate = &rate
@@ -205,6 +216,49 @@ func ConfirmationRates(shopID uuid.UUID, from, to *time.Time) ([]ConfirmatriceRa
 		}
 	}
 	return rows, nil
+}
+
+// avgConfirmSeconds returns, per acting user, the mean time from order creation
+// (when it enters "En attente") to its first move to "Confirmé" or "Expedié".
+// Only that first move counts, credited to whoever made it. Separate from the
+// rates query: its one-row-per-status-change join would skew an AVG.
+func avgConfirmSeconds(shopID uuid.UUID, from, to *time.Time) (map[uuid.UUID]float64, error) {
+	where := "o.shop_id = ? AND o.deleted_at IS NULL AND o.is_hidden = false AND o.status <> 'Abandonné'"
+	args := []any{shopID}
+	if from != nil {
+		where += " AND o.created_at >= ?"
+		args = append(args, *from)
+	}
+	if to != nil {
+		where += " AND o.created_at < ?"
+		args = append(args, *to)
+	}
+
+	var rows []struct {
+		ActorID uuid.UUID
+		Seconds float64
+	}
+	// System moves (carrier sync) have no actor: they can be an order's first
+	// move, and then nobody is credited — so filter actors in the outer query.
+	err := initializers.DB.Raw(`SELECT actor_id, AVG(secs) AS seconds FROM (
+			SELECT DISTINCT ON (al.target_id) al.actor_id, EXTRACT(EPOCH FROM al.created_at - o.created_at) AS secs
+			FROM orders o
+			JOIN audit_logs al ON al.target_id = o.id AND al.target_type = 'Order' AND al.action = 'order.status_changed'
+				AND al.metadata::json->>'to' IN ('Confirmé', 'Expedié')
+			WHERE `+where+`
+			ORDER BY al.target_id, al.created_at
+		) first_moves
+		WHERE actor_id IS NOT NULL
+		GROUP BY actor_id`, args...).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+
+	avg := make(map[uuid.UUID]float64, len(rows))
+	for _, r := range rows {
+		avg[r.ActorID] = r.Seconds
+	}
+	return avg, nil
 }
 
 // algiers is a fixed UTC+1 zone: Algeria has no DST, and a fixed zone avoids
