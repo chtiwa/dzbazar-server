@@ -55,6 +55,7 @@ type Shop struct {
 	// wilaya's DeliveryRate — see services.ResolveShipping.
 	FreeDeliveryEnabled bool `gorm:"not null;default:false" json:"freeDeliveryEnabled"`
 	CourierPricingEnabled bool `gorm:"not null;default:false" json:"courierPricingEnabled"`
+	SimpleDashboardEnabled bool `gorm:"not null;default:false" json:"simpleDashboardEnabled"`
 
 	// Per-browser repeat-order cooldown in hours (0 = off). See CreateOrderByShopID.
 	OrderCooldownHours int `gorm:"not null;default:24" json:"orderCooldownHours"`

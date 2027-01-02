@@ -53,6 +53,7 @@ type UpdateShopInput struct {
 	BanTiktokIDEnabled   *bool `form:"banTiktokIdEnabled"`
 	FreeDeliveryEnabled  *bool `form:"freeDeliveryEnabled"`
 	CourierPricingEnabled  *bool `form:"courierPricingEnabled"`
+	SimpleDashboardEnabled *bool `form:"simpleDashboardEnabled"`
 	AutoAssignEnabled   *bool `form:"autoAssignEnabled"`
 	OrderCooldownHours   *int  `form:"orderCooldownHours"`
 
@@ -634,6 +635,9 @@ func UpdateShop(c *gin.Context) {
 	}
 	if input.CourierPricingEnabled != nil {
 		updateData["courier_pricing_enabled"] = *input.CourierPricingEnabled
+	}
+	if input.SimpleDashboardEnabled != nil {
+		updateData["simple_dashboard_enabled"] = *input.SimpleDashboardEnabled
 	}
 	if input.OrderCooldownHours != nil {
 		h := *input.OrderCooldownHours
