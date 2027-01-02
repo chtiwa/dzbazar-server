@@ -23,7 +23,7 @@ func b2PublicURL(key string) string {
 	return fmt.Sprintf("https://%s.s3.%s.backblazeb2.com/%s", os.Getenv("B2_BUCKET_NAME"), os.Getenv("B2_REGION"), key)
 }
 
-const errImageUploadMsg = "Only JPEG, PNG, WebP or GIF images up to 10 MB are allowed"
+const errImageUploadMsg = "Only JPEG, PNG, WebP or GIF images up to 10 MB and 50 megapixels are allowed"
 
 var errInvalidImageUpload = errors.New(errImageUploadMsg)
 

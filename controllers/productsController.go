@@ -10,7 +10,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -30,26 +29,10 @@ import (
 // uploadVariantItemImage uploads a variant item's image file to B2, mirroring the
 // inline upload block used for product images (see CreateProductByShop/UpdateProductImagesByShop).
 func uploadVariantItemImage(file *multipart.FileHeader) (string, error) {
-	src, contentType, err := openImageUpload(file, maxImageUploadBytes)
+	key, err := uploadProductImage(file, "uploads/variants")
 	if err != nil {
 		return "", err
 	}
-	defer src.Close()
-
-	key := fmt.Sprintf("uploads/variants/%d_%s", time.Now().UnixNano(), filepath.Base(file.Filename))
-	bucketName := os.Getenv("B2_BUCKET_NAME")
-
-	_, err = initializers.S3Client.PutObject(context.TODO(), &s3.PutObjectInput{
-		Bucket:       aws.String(bucketName),
-		Key:          aws.String(key),
-		Body:         src,
-		ContentType:  aws.String(contentType),
-		CacheControl: aws.String("public, max-age=31536000, immutable"),
-	})
-	if err != nil {
-		return "", err
-	}
-
 	return b2PublicURL(key), nil
 }
 
@@ -478,28 +461,11 @@ func CreateProductByShop(c *gin.Context) {
 
 	var productImages []models.ProductImage
 	for _, file := range files {
-		src, contentType, err := openImageUpload(file, maxImageUploadBytes)
+		key, err := uploadProductImage(file, "uploads")
 		if err != nil {
 			if respondIfInvalidImage(c, err) {
 				return
 			}
-			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "failed to open file"})
-			return
-		}
-
-		key := fmt.Sprintf("uploads/%d_%s", time.Now().UnixNano(), filepath.Base(file.Filename))
-		bucketName := os.Getenv("B2_BUCKET_NAME")
-
-		_, err = initializers.S3Client.PutObject(context.TODO(), &s3.PutObjectInput{
-			Bucket:       aws.String(bucketName),
-			Key:          aws.String(key),
-			Body:         src,
-			ContentType:  aws.String(contentType),
-			CacheControl: aws.String("public, max-age=31536000, immutable"),
-		})
-		src.Close()
-
-		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "failed to upload image"})
 			return
 		}
@@ -1933,29 +1899,12 @@ func UpdateProductImagesByShop(c *gin.Context) {
 	bucketName := os.Getenv("B2_BUCKET_NAME")
 
 	for _, file := range files {
-		src, contentType, err := openImageUpload(file, maxImageUploadBytes)
+		key, err := uploadProductImage(file, "uploads/products/"+shopID.String())
 		if err != nil {
 			tx.Rollback()
 			if respondIfInvalidImage(c, err) {
 				return
 			}
-			RespondError(c, http.StatusBadRequest, "Failed to open uploaded file", err)
-			return
-		}
-
-		key := fmt.Sprintf("uploads/products/%s/%d_%s", shopID.String(), time.Now().UnixNano(), filepath.Base(file.Filename))
-
-		_, err = initializers.S3Client.PutObject(context.Background(), &s3.PutObjectInput{
-			Bucket:       aws.String(bucketName),
-			Key:          aws.String(key),
-			Body:         src,
-			ContentType:  aws.String(contentType),
-			CacheControl: aws.String("public, max-age=31536000, immutable"),
-		})
-		src.Close()
-
-		if err != nil {
-			tx.Rollback()
 			RespondError(c, http.StatusInternalServerError, fmt.Sprintf("Failed to upload %s", file.Filename), err)
 			return
 		}

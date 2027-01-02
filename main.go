@@ -156,6 +156,7 @@ func main() {
 	routes.StockRoutes(router)
 	routes.LandingPagesRoutes(router)
 	routes.AIImageToolRoutes(router)
+	routes.ToolsRoutes(router)
 	routes.LandingPageExperimentsRoutes(router)
 	routes.CouponsRoutes(router)
 	routes.FeatureFlagsRoutes(router)
